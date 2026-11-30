@@ -50,15 +50,21 @@ struct Fit3TodayCards: View {
         .padding(16)
         .clinicalCard()
         .sheet(isPresented: $showControls) { controlSheet }
-        .task { startIfIdle() }
+        .task { resumeConnection() }
+        .task(id: reconnectDelay) {
+            guard let delay = reconnectDelay else { return }
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled, reconnectDelay != nil else { return }
+            retry()
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { startIfIdle() }
+            if phase == .active { resumeConnection() }
         }
         .onChange(of: enabled) { _, on in
-            if on { startIfIdle() } else { monitor.stop() }
+            if on { resumeConnection() } else { monitor.stop() }
         }
         .onChange(of: monitor.connectedID) { _, id in
-            if let id { rememberedBand = id.uuidString }
+            if enabled, let id { rememberedBand = id.uuidString }
         }
     }
 
@@ -82,7 +88,7 @@ struct Fit3TodayCards: View {
                         ProgressView("Connecting")
                     case .listening:
                         Label("Connected", systemImage: "checkmark.circle")
-                    case .unavailable(let reason):
+                    case .unavailable(let reason, _):
                         Text(reason).foregroundStyle(.secondary)
                         Button("Try again") { retry() }
                     }
@@ -105,8 +111,13 @@ struct Fit3TodayCards: View {
         }
     }
 
-    private func startIfIdle() {
-        guard enabled, monitor.phase == .idle else { return }
+    private var reconnectDelay: Duration? {
+        guard enabled, scenePhase == .active, UUID(uuidString: rememberedBand) != nil else { return nil }
+        return monitor.phase.reconnectDelay
+    }
+
+    private func resumeConnection() {
+        guard enabled, scenePhase == .active, monitor.phase.restartsOnForeground else { return }
         retry()
     }
 

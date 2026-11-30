@@ -6,7 +6,24 @@ import Observation
 final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate {
     enum Phase: Equatable {
         case idle, preparing, scanning, ready, connecting, listening
-        case unavailable(String)
+        case unavailable(String, recovery: Recovery)
+
+        var restartsOnForeground: Bool {
+            switch self {
+            case .idle, .unavailable(_, recovery: .automatic), .unavailable(_, recovery: .settings):
+                true
+            default:
+                false
+            }
+        }
+
+        var reconnectDelay: Duration? {
+            if case .unavailable(_, recovery: .automatic) = self { .seconds(10) } else { nil }
+        }
+    }
+
+    enum Recovery: Equatable {
+        case automatic, settings, system, manual
     }
 
     struct Candidate: Identifiable {
@@ -103,7 +120,10 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
         guard self.central === central else { return }
         switch central.state {
         case .poweredOn:
-            guard phase == .preparing || phase == .unavailable("Turn on Bluetooth to reconnect.") else { return }
+            switch phase {
+            case .preparing, .unavailable(_, recovery: .system): break
+            default: return
+            }
             if restorePending, let selected {
                 restorePending = false
                 beginConnection(selected, waitingForReturn: true)
@@ -124,27 +144,24 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
             central.scanForPeripherals(withServices: nil)
             expire(after: .seconds(12)) { monitor in
                 monitor.central?.stopScanIfPoweredOn()
-                monitor.phase = .ready
+                if monitor.preferredID != nil, monitor.candidates.isEmpty {
+                    monitor.fail("The band is out of range.")
+                } else {
+                    monitor.phase = .ready
+                }
             }
         case .unauthorized:
-            fail("Allow Bluetooth for Dr Jay in iPhone Settings to scan.")
+            fail("Allow Bluetooth for Dr Jay in iPhone Settings to scan.", recovery: .settings)
         case .poweredOff:
-            deadline?.cancel()
-            deadline = nil
-            selected?.delegate = nil
-            selected = nil
-            connectedID = nil
-            reading = nil
-            restorePending = false
-            phase = .unavailable("Turn on Bluetooth to reconnect.")
+            waitForBluetooth("Turn on Bluetooth to reconnect.")
         case .unsupported:
-            fail("Bluetooth Low Energy isn’t available on this device.")
+            fail("Bluetooth Low Energy isn’t available on this device.", recovery: .manual)
         case .resetting:
-            fail("Bluetooth is restarting. Try again in a moment.")
+            waitForBluetooth("Bluetooth is restarting.")
         case .unknown:
             break
         @unknown default:
-            fail("Bluetooth is unavailable.")
+            fail("Bluetooth is unavailable.", recovery: .manual)
         }
     }
 
@@ -207,7 +224,7 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
-        guard selected === peripheral, characteristic.uuid == measurement else { return }
+        guard selected === peripheral, characteristic.uuid == measurement, phase == .connecting else { return }
         guard error == nil, characteristic.isNotifying else {
             fail("The band didn’t start sending heart-rate readings.")
             return
@@ -243,9 +260,23 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
         }
     }
 
-    private func fail(_ reason: String) {
+    private func waitForBluetooth(_ reason: String) {
+        deadline?.cancel()
+        deadline = nil
+        selected?.delegate = nil
+        selected = nil
+        discovered.removeAll()
+        candidates.removeAll()
+        connectedID = nil
+        reading = nil
+        restorePending = false
+        phase = .unavailable(reason, recovery: .system)
+    }
+
+    private func fail(_ reason: String, recovery: Recovery? = nil) {
+        let recovery = recovery ?? (preferredID == nil ? .manual : .automatic)
         stop()
-        phase = .unavailable(reason)
+        phase = .unavailable(reason, recovery: recovery)
     }
 }
 
