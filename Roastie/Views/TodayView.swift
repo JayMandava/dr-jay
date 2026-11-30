@@ -167,6 +167,8 @@ struct TodayView: View {
                         loadFinished: stepLoadFinished
                     )
 
+                    Fit3TodayCards()
+
                     ExerciseTodayCard(summary: exerciseSummary) {
                         Haptics.tap()
                         showExerciseSheet = true
