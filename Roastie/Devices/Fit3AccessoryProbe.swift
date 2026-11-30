@@ -19,6 +19,9 @@ final class Fit3AccessoryProbe {
     private var recordTypes = Set<UInt8>()
     private var historyChunks = Fit3HistoryChunks()
     private var historySequence: UInt16?
+    private var askedCapabilities = false
+
+    private let arguments = ProcessInfo.processInfo.arguments
 
     func discover(_ peripheral: CBPeripheral) {
         peripheral.discoverServices([Self.service])
@@ -79,12 +82,33 @@ final class Fit3AccessoryProbe {
             reportSteps(in: message.payload)
         }
 
-        // The first framed Health packet proves the transport is ready for a read.
-        // Stay diagnostic: never acknowledge a batch as persisted or push phone data.
-        if historySequence == nil, ProcessInfo.processInfo.arguments.contains("--probe-fit3-history") {
+        if arguments.contains("--probe-fit3-health-capabilities") {
+            observeCapability(message.payload, on: peripheral)
+            return
+        }
+
+        // Baseline alone, without treating acceptance as completion.
+        if historySequence == nil, arguments.contains("--probe-fit3-history") {
             requestHistory(peripheral)
         } else if let historySequence, Fit3HistoryRequest.accepted(message.payload, sequence: historySequence) {
             logger.notice("Band accepted the stored health read")
+        }
+    }
+
+    private func observeCapability(_ data: Data, on peripheral: CBPeripheral) {
+        guard let event = Fit3HistoryRequest.CapabilityEvent(payload: data) else { return }
+        switch event {
+        case .frameworkRequested:
+            guard !askedCapabilities else { return }
+            logger.notice("Band requested Health framework capabilities")
+            if send(Fit3HistoryRequest.capabilityInquiry, to: peripheral) {
+                askedCapabilities = true
+                logger.notice("Requested Health capabilities from band")
+            }
+        case .wearableRequested:
+            logger.notice("Band requested wearable capabilities")
+        case .inquiryAnswered:
+            if askedCapabilities { logger.notice("Band answered Health capability inquiry") }
         }
     }
 
@@ -102,18 +126,23 @@ final class Fit3AccessoryProbe {
     }
 
     private func requestHistory(_ peripheral: CBPeripheral) {
-        guard let writer, let transport else { return }
         let sequence = UInt16.random(in: 1...UInt16.max)
         guard let payload = Fit3HistoryRequest.read(sequence: sequence, through: .now),
+              send(payload, to: peripheral) else { return }
+        historySequence = sequence
+        logger.notice("Requested stored health data from the band")
+    }
+
+    private func send(_ payload: Data, to peripheral: CBPeripheral) -> Bool {
+        guard let writer, let transport,
               let frame = transport.singleFrame(.init(service: Fit3HistoryRequest.service, payload: payload)) else {
-            return
+            return false
         }
         let type: CBCharacteristicWriteType = writer.properties.contains(.write) ? .withResponse : .withoutResponse
         guard peripheral.maximumWriteValueLength(for: type) >= frame.count,
-              type == .withResponse || peripheral.canSendWriteWithoutResponse else { return }
-        historySequence = sequence
+              type == .withResponse || peripheral.canSendWriteWithoutResponse else { return false }
         peripheral.writeValue(frame, for: writer, type: type)
-        logger.notice("Requested stored health data from the band")
+        return true
     }
 }
 #endif

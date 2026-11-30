@@ -3,6 +3,29 @@ import Foundation
 enum Fit3HistoryRequest {
     static let service: UInt8 = 10
 
+    // The band offers this read-only query to discover Health capabilities.
+    static let capabilityInquiry = Data([0x34])
+
+    enum CapabilityEvent: Equatable {
+        case frameworkRequested, wearableRequested, inquiryAnswered
+
+        init?(payload: Data) {
+            let prefix = Array(payload.prefix(8))
+            guard let command = prefix.first else { return nil }
+            switch command {
+            case 0xA2 where payload.count == 8 && prefix[1] == 2 &&
+                Set([prefix[2], prefix[5]]) == [0xE0, 0xE1]:
+                self = .frameworkRequested
+            case 0xA0 where prefix.count >= 5 && prefix[1] > 0 && prefix[2] == 0xE0:
+                self = .wearableRequested
+            case 0x74, 0xF4:
+                self = .inquiryAnswered
+            default:
+                return nil
+            }
+        }
+    }
+
     // Service 10's read request takes a cursor and a calendar-independent upper timestamp.
     // A zero cursor requests the records the owner’s paired band elects to send.
     // Protocol reference: yuriyurin/Fit3-App, Fit3HealthCodec requestData().

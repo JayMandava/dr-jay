@@ -79,6 +79,17 @@ final class Fit3AccessoryTransportTests: XCTestCase {
         XCTAssertNil(transfer.receive(last))
     }
 
+    func testSeparatesCapabilityRequestsFromHistoryAndTruncatedMessages() {
+        typealias Event = Fit3HistoryRequest.CapabilityEvent
+        let framework = Data([0xA2, 2, 0xE0, 0, 1, 0xE1, 2, 0])
+        XCTAssertEqual(Event(payload: framework), .frameworkRequested)
+        XCTAssertNil(Event(payload: framework.dropLast()))
+        XCTAssertNil(Event(payload: Data([0xA2, 2, 0xE0, 0, 1, 0xE0, 2, 0])))
+        XCTAssertEqual(Event(payload: Data([0xA0, 1, 0xE0, 1, 0])), .wearableRequested)
+        XCTAssertEqual(Event(payload: Data([0x74])), .inquiryAnswered)
+        XCTAssertNil(Event(payload: Data([0x43, 0xE0, 1, 0, 4, 2, 1, 1])))
+    }
+
     private func frame(_ body: [UInt8]) -> Data {
         let checksum = Fit3AccessoryTransport.checksum(body)
         return Data([UInt8(body.count), UInt8(body.count)] + body + [
