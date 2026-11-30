@@ -16,7 +16,7 @@ With your permission, Dr Jay reads sleep information and today's step count from
 
 The optional Galaxy Fit3 view also reads heart rate, blood oxygen, and workouts, along with sleep and steps that Fit3 Bridge saves to Apple Health. This view’s data is display-only: Dr Jay does not save, export, upload, or use it for scores, reports, model prompts, or notifications. This view does not connect to the band directly.
 
-The optional direct Bluetooth view connects only when you choose to scan and select a Galaxy Fit3. It displays the current heart-rate reading while open and does not save, transmit, or write it to Apple Health. Leaving the view or backgrounding the app disconnects Dr Jay’s Bluetooth reader.
+The optional Wearable card connects directly to your selected Galaxy Fit3. Dr Jay remembers your on/off preference and the selected band’s Bluetooth identifier on your device so it can reconnect. Turning the switch off disconnects Dr Jay. The live heart-rate reading is not saved, transmitted, or written to Apple Health.
 
 You can stop sleep syncing in Settings. To revoke Health permissions, use the Health app's access controls for Dr Jay. Turning off access does not delete previously saved sleep entries; use Reset App Data to erase them. Dr Jay is an accountability and wellbeing tool, not medical care, diagnosis, or treatment.
 

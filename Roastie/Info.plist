@@ -27,7 +27,7 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Dr Jay uses Bluetooth only when you choose to connect to your Galaxy Fit3 for a live heart-rate reading.</string>
+	<string>Dr Jay uses Bluetooth only when you choose to connect to your Galaxy Fit3 for health readings.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Dr Jay reads sleep and steps for your daily report. The optional Galaxy Fit3 view also reads heart rate, blood oxygen, and workouts from Apple Health.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
@@ -45,6 +45,7 @@
 	<array>
 		<string>processing</string>
 		<string>fetch</string>
+		<string>bluetooth-central</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

@@ -642,6 +642,8 @@ final class DayCoordinator {
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.foodCorrectionMemories)
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.foodMemoryMigrationVersion)
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.activityDayKey)
+        AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableEnabled)
+        AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableBand)
 
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()

@@ -34,6 +34,8 @@ enum AppConfig {
     }
 
     enum DefaultsKey {
+        static let wearableEnabled = "fit3.wearable.enabled"
+        static let wearableBand = "fit3.wearable.band"
         static let snapshot = "today.snapshot"
         static let settings = "app.settings"
         static let appearance = "app.appearance"
