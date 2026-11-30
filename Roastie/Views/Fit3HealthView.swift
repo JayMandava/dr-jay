@@ -10,6 +10,11 @@ struct Fit3HealthView: View {
 
     var body: some View {
         Form {
+            Section("Direct Bluetooth") {
+                NavigationLink("Live heart rate from band") {
+                    Fit3BluetoothView()
+                }
+            }
             Section {
                 if !reader.isAvailable {
                     Text("Apple Health is unavailable on this device.")
