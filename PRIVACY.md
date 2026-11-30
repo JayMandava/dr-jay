@@ -14,6 +14,8 @@ Your entries are not uploaded to the developer or sent to a remote AI service. A
 
 With your permission, Dr Jay reads sleep information and today's step count from Apple Health. It does not write to Apple Health. Sleep information used in your daily record can be stored locally and included in a JSON export. Step totals are displayed and used for the current daily report, but are not saved in Dr Jay's history or exports. Insights do not retain historical step counts.
 
+The optional Galaxy Fit3 view also reads heart rate, blood oxygen, and workouts, along with sleep and steps that Fit3 Bridge saves to Apple Health. This view’s data is display-only: Dr Jay does not save, export, upload, or use it for scores, reports, model prompts, or notifications. Dr Jay does not connect to the band directly.
+
 You can stop sleep syncing in Settings. To revoke Health permissions, use the Health app's access controls for Dr Jay. Turning off access does not delete previously saved sleep entries; use Reset App Data to erase them. Dr Jay is an accountability and wellbeing tool, not medical care, diagnosis, or treatment.
 
 ## Optional Surroundings Awareness

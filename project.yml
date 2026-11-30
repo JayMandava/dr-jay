@@ -49,7 +49,7 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         NSLocationWhenInUseUsageDescription: "After you enable Surroundings Awareness and tap Check Weather, Dr Jay uses your approximate area to request weather from Open-Meteo and to suggest regional food ideas on your device. No health logs are shared."
-        NSHealthShareUsageDescription: "Dr Jay reads your sleep and today's step count from Health for your private daily report."
+        NSHealthShareUsageDescription: "Dr Jay reads sleep and steps for your daily report. The optional Galaxy Fit3 view also reads heart rate, blood oxygen, and workouts from Apple Health."
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
         ITSAppUsesNonExemptEncryption: false

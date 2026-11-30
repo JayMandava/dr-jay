@@ -59,6 +59,9 @@ struct SettingsView: View {
                 }
 
                 Section("Apple Health") {
+                    NavigationLink("Galaxy Fit3") {
+                        Fit3HealthView()
+                    }
                     Text("Healthy range is fixed at 6–9 hours.")
                         .foregroundStyle(.secondary)
                     Toggle("Read sleep from Health", isOn: Binding(
