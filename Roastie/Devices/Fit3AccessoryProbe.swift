@@ -14,6 +14,8 @@ final class Fit3AccessoryProbe {
     private var writer: CBCharacteristic?
     private var transport: Fit3AccessoryTransport?
     private var reportedHealthChannel = false
+    private var reportedSteps = false
+    private var historySequence: UInt16?
 
     func discover(_ peripheral: CBPeripheral) {
         peripheral.discoverServices([Self.service])
@@ -56,10 +58,41 @@ final class Fit3AccessoryProbe {
             return
         }
 
-        if let message = transport?.receive(data), message.service == 10, !reportedHealthChannel {
+        guard let message = transport?.receive(data), message.service == Fit3HistoryRequest.service else { return }
+        if !reportedHealthChannel {
             reportedHealthChannel = true
             logger.notice("Received a valid service 10 message")
         }
+
+        if message.payload.first == 0x82,
+           let records = Fit3HealthRecords.decode(message.payload, now: .now),
+           !reportedSteps, records.contains(where: { if case .steps = $0 { true } else { false } }) {
+            reportedSteps = true
+            logger.notice("Received and decoded a stored step interval batch")
+        }
+
+        // The first framed Health packet proves the transport is ready for a read.
+        // Stay diagnostic: never acknowledge a batch as persisted or push phone data.
+        if historySequence == nil, ProcessInfo.processInfo.arguments.contains("--probe-fit3-history") {
+            requestHistory(peripheral)
+        } else if let historySequence, Fit3HistoryRequest.accepted(message.payload, sequence: historySequence) {
+            logger.notice("Band accepted the stored health read")
+        }
+    }
+
+    private func requestHistory(_ peripheral: CBPeripheral) {
+        guard let writer, let transport else { return }
+        let sequence = UInt16.random(in: 1...UInt16.max)
+        guard let payload = Fit3HistoryRequest.read(sequence: sequence, through: .now),
+              let frame = transport.singleFrame(.init(service: Fit3HistoryRequest.service, payload: payload)) else {
+            return
+        }
+        let type: CBCharacteristicWriteType = writer.properties.contains(.write) ? .withResponse : .withoutResponse
+        guard peripheral.maximumWriteValueLength(for: type) >= frame.count,
+              type == .withResponse || peripheral.canSendWriteWithoutResponse else { return }
+        historySequence = sequence
+        peripheral.writeValue(frame, for: writer, type: type)
+        logger.notice("Requested stored health data from the band")
     }
 }
 #endif

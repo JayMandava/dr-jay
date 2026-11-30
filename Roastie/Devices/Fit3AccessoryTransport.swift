@@ -71,6 +71,23 @@ struct Fit3AccessoryTransport {
         return nil
     }
 
+    func singleFrame(_ message: Message) -> Data? {
+        let short = maximumFrameSize < 256
+        let prefixSize = short ? 2 : 4
+        guard !message.payload.isEmpty, message.payload.count <= maximumFrameSize - prefixSize - 6 else {
+            return nil
+        }
+        let body = [0, 0x40, message.service, message.service] + message.payload
+        let size = UInt16(body.count)
+        var prefix = short ? [UInt8(size), UInt8(size)] : Self.bytes(of: size)
+        if !short { prefix += Self.bytes(of: Self.checksum(prefix)) }
+        return Data(prefix + body + Self.bytes(of: Self.checksum(body)))
+    }
+
+    private static func bytes(of value: UInt16) -> [UInt8] {
+        [UInt8(value >> 8), UInt8(truncatingIfNeeded: value)]
+    }
+
     private func validatedBody(_ frame: Data) -> [UInt8]? {
         let bytes = Array(frame)
         let short = maximumFrameSize < 256

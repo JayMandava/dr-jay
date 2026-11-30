@@ -42,6 +42,28 @@ final class Fit3AccessoryTransportTests: XCTestCase {
         XCTAssertNil(transport.receive(last))
     }
 
+    func testEncodesPublishedFrameAndRejectsOversizedMessages() {
+        let payload = Data([1, 4, 2, 0, 0, 0, 5, 0, 14])
+        let known = Data([0, 13, 0xC5, 0xC1, 0, 0x40, 1, 1, 1, 4, 2, 0, 0, 0, 5, 0, 14, 0x60, 0xEA])
+        let transport = Fit3AccessoryTransport(maximumFrameSize: 500)
+        XCTAssertEqual(transport.singleFrame(.init(service: 1, payload: payload)), known)
+        XCTAssertNil(transport.singleFrame(.init(service: 10, payload: Data(repeating: 0, count: 491))))
+    }
+
+    func testBuildsHistoryReadAndMatchesOnlyItsResponse() throws {
+        let at = Date(timeIntervalSince1970: 631_152_000 + 0x1234_5678)
+        let request = try XCTUnwrap(Fit3HistoryRequest.read(sequence: 0xA1B2, through: at))
+        XCTAssertEqual(request, Data([
+            3, 0xE0, 0xB2, 0xA1, 5, 25, 1, 0, 2, 0, 0, 3, 4, 51,
+            4, 0, 0, 0, 0, 5, 0, 0, 0, 0, 6, 0x78, 0x56, 0x34, 0x12, 7, 1,
+        ]))
+        let answer = Data([0x43, 0xE0, 0xB2, 0xA1, 4, 2, 1, 1])
+        XCTAssertTrue(Fit3HistoryRequest.accepted(answer, sequence: 0xA1B2))
+        XCTAssertFalse(Fit3HistoryRequest.accepted(answer, sequence: 0xA1B3))
+        XCTAssertFalse(Fit3HistoryRequest.accepted(answer.dropLast(), sequence: 0xA1B2))
+        XCTAssertNil(Fit3HistoryRequest.read(sequence: 0, through: at))
+    }
+
     private func frame(_ body: [UInt8]) -> Data {
         let checksum = Fit3AccessoryTransport.checksum(body)
         return Data([UInt8(body.count), UInt8(body.count)] + body + [
