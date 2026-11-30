@@ -20,6 +20,7 @@ final class Fit3AccessoryProbe {
     private var historyChunks = Fit3HistoryChunks()
     private var historySequence: UInt16?
     private var askedCapabilities = false
+    private var repliedToWearable = false
 
     private let arguments = ProcessInfo.processInfo.arguments
 
@@ -82,7 +83,10 @@ final class Fit3AccessoryProbe {
             reportSteps(in: message.payload)
         }
 
-        if arguments.contains("--probe-fit3-health-capabilities") {
+        if let historySequence, Fit3HistoryRequest.accepted(message.payload, sequence: historySequence) {
+            logger.notice("Band accepted the stored health read")
+        }
+        if arguments.contains("--probe-fit3-health-capabilities") || arguments.contains("--probe-fit3-negotiated-history") {
             observeCapability(message.payload, on: peripheral)
             return
         }
@@ -90,8 +94,6 @@ final class Fit3AccessoryProbe {
         // Baseline alone, without treating acceptance as completion.
         if historySequence == nil, arguments.contains("--probe-fit3-history") {
             requestHistory(peripheral)
-        } else if let historySequence, Fit3HistoryRequest.accepted(message.payload, sequence: historySequence) {
-            logger.notice("Band accepted the stored health read")
         }
     }
 
@@ -107,6 +109,16 @@ final class Fit3AccessoryProbe {
             }
         case .wearableRequested:
             logger.notice("Band requested wearable capabilities")
+            guard arguments.contains("--probe-fit3-negotiated-history"), askedCapabilities, !repliedToWearable,
+                  let response = Fit3HistoryRequest.wearableResponse(to: data),
+                  send(response, to: peripheral) else { return }
+            repliedToWearable = true
+            logger.notice("Submitted minimal wearable capability reply")
+            Task { [weak self, weak peripheral] in
+                try? await Task.sleep(for: .milliseconds(350))
+                guard let self, let peripheral, peripheral.state == .connected else { return }
+                requestHistory(peripheral)
+            }
         case .inquiryAnswered:
             if askedCapabilities { logger.notice("Band answered Health capability inquiry") }
         }

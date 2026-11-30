@@ -90,6 +90,14 @@ final class Fit3AccessoryTransportTests: XCTestCase {
         XCTAssertNil(Event(payload: Data([0x43, 0xE0, 1, 0, 4, 2, 1, 1])))
     }
 
+    func testAdvertisesOnlyRecordProtocolInWearableCapabilityReply() {
+        let request = Data([0xA0, 1, 0xE0, 0x34, 0x12])
+        XCTAssertEqual(Fit3HistoryRequest.wearableResponse(to: request),
+                       Data([0xC0, 2, 0xE0, 0x34, 0x12, 0xA1, 4, 0x33]))
+        XCTAssertNil(Fit3HistoryRequest.wearableResponse(to: request.dropLast()))
+        XCTAssertNil(Fit3HistoryRequest.wearableResponse(to: Data([0x43, 0xE0, 1, 0, 4, 2, 1, 1])))
+    }
+
     private func frame(_ body: [UInt8]) -> Data {
         let checksum = Fit3AccessoryTransport.checksum(body)
         return Data([UInt8(body.count), UInt8(body.count)] + body + [

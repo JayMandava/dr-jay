@@ -26,6 +26,14 @@ enum Fit3HistoryRequest {
         }
     }
 
+    // Minimal interoperable reply: mirror the request sequence and advertise
+    // the record protocol only. No Samsung app identity or unsupported feature flags.
+    static func wearableResponse(to payload: Data) -> Data? {
+        guard CapabilityEvent(payload: payload) == .wearableRequested else { return nil }
+        let header = Array(payload.prefix(5))
+        return Data([0xC0, 2, 0xE0, header[3], header[4], 0xA1, 4, 0x33])
+    }
+
     // Service 10's read request takes a cursor and a calendar-independent upper timestamp.
     // A zero cursor requests the records the owner’s paired band elects to send.
     // Protocol reference: yuriyurin/Fit3-App, Fit3HealthCodec requestData().
