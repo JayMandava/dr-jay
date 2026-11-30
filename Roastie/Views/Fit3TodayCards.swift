@@ -22,11 +22,9 @@ struct Fit3TodayCards: View {
                         .accessibilityHidden(true)
                     Text("Wearable").font(.headline)
                     Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("fit3.connect.card")
@@ -76,12 +74,12 @@ struct Fit3TodayCards: View {
                 if enabled {
                     switch monitor.phase {
                     case .idle:
-                        Button("Scan for Galaxy Fit3") { retry() }
+                        Button("Look for a wearable") { retry() }
                     case .preparing, .scanning:
-                        ProgressView("Looking for Galaxy Fit3")
+                        ProgressView("Looking for a wearable")
                         candidates
                     case .ready:
-                        if monitor.candidates.isEmpty { Text("No band found").foregroundStyle(.secondary) }
+                        if monitor.candidates.isEmpty { Text("No wearable found").foregroundStyle(.secondary) }
                         candidates
                         Button("Scan again") { retry() }
                     case .connecting:
