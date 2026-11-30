@@ -50,6 +50,10 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
     @ObservationIgnored private let heartRate = CBUUID(string: "180D")
     @ObservationIgnored private let measurement = CBUUID(string: "2A37")
 
+    #if DEBUG
+    @ObservationIgnored private var accessoryProbe: Fit3AccessoryProbe?
+    #endif
+
     func scan(preferredID: UUID? = nil) {
         stop()
         phase = .preparing
@@ -69,6 +73,9 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
         guard let central else { return }
         deadline?.cancel()
         deadline = nil
+        #if DEBUG
+        accessoryProbe = nil
+        #endif
         central.stopScanIfPoweredOn()
         selected = band
         band.delegate = self
@@ -97,6 +104,9 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
     }
 
     func stop() {
+        #if DEBUG
+        accessoryProbe = nil
+        #endif
         deadline?.cancel()
         deadline = nil
         central?.stopScanIfPoweredOn()
@@ -205,6 +215,12 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        #if DEBUG
+        if selected === peripheral, phase == .listening {
+            accessoryProbe?.discoveredService(peripheral, error: error)
+            return
+        }
+        #endif
         guard selected === peripheral, phase == .connecting else { return }
         guard error == nil, let service = peripheral.services?.first(where: { $0.uuid == heartRate }) else {
             fail("The band didn’t expose its live heart-rate service.")
@@ -214,6 +230,12 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        #if DEBUG
+        if selected === peripheral, phase == .listening, service.uuid == Fit3AccessoryProbe.service {
+            accessoryProbe?.discoveredCharacteristics(peripheral, service: service, error: error)
+            return
+        }
+        #endif
         guard selected === peripheral, phase == .connecting, service.uuid == heartRate else { return }
         guard error == nil, let characteristic = service.characteristics?.first(where: { $0.uuid == measurement }),
               characteristic.properties.contains(.notify) else {
@@ -234,10 +256,23 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
         preferredID = peripheral.identifier
         connectedID = peripheral.identifier
         phase = .listening
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--probe-fit3-accessory") {
+            let probe = Fit3AccessoryProbe()
+            accessoryProbe = probe
+            probe.discover(peripheral)
+        }
+        #endif
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard selected === peripheral, characteristic.uuid == measurement, phase == .listening else { return }
+        guard selected === peripheral, phase == .listening else { return }
+        guard characteristic.uuid == measurement else {
+            #if DEBUG
+            accessoryProbe?.received(peripheral, characteristic: characteristic, error: error)
+            #endif
+            return
+        }
         guard error == nil, let data = characteristic.value,
               let bpm = Fit3HeartRatePacket.beatsPerMinute(from: data) else {
             reading = nil
@@ -261,6 +296,9 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
     }
 
     private func waitForBluetooth(_ reason: String) {
+        #if DEBUG
+        accessoryProbe = nil
+        #endif
         deadline?.cancel()
         deadline = nil
         selected?.delegate = nil
