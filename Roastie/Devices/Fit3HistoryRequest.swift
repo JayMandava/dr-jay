@@ -26,12 +26,21 @@ enum Fit3HistoryRequest {
         }
     }
 
-    // Minimal interoperable reply: mirror the request sequence and advertise
-    // the record protocol only. No Samsung app identity or unsupported feature flags.
+    // Service 10 retains the low six command bits in a variable response.
+    // Advertise only the record protocol used by the read request.
     static func wearableResponse(to payload: Data) -> Data? {
         guard CapabilityEvent(payload: payload) == .wearableRequested else { return nil }
         let header = Array(payload.prefix(5))
-        return Data([0xC0, 2, 0xE0, header[3], header[4], 0xA1, 4, 0x33])
+        return Data([0xE0, 2, 0xE0, header[3], header[4], 0xA1, 4, 0x51])
+    }
+
+    // Match only the fixed DeviceInfo shape exercised by the released Android
+    // companion. Type 5 alone is not sufficient, and this is not a data record.
+    static func isDeviceInfoEnvelope(_ payload: Data) -> Bool {
+        let bytes = Array(payload.prefix(33))
+        return bytes.count == 32 && bytes[0] == 0x82 && bytes[1] == 2 && bytes[2] == 0xE0 &&
+            bytes[5] == 5 && bytes[6] == 25 &&
+            zip([7, 9, 12, 15, 20, 25, 30], UInt8(1)...UInt8(7)).allSatisfy { bytes[$0.0] == $0.1 }
     }
 
     // Service 10's read request takes a cursor and a calendar-independent upper timestamp.

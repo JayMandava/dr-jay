@@ -93,9 +93,38 @@ final class Fit3AccessoryTransportTests: XCTestCase {
     func testAdvertisesOnlyRecordProtocolInWearableCapabilityReply() {
         let request = Data([0xA0, 1, 0xE0, 0x34, 0x12])
         XCTAssertEqual(Fit3HistoryRequest.wearableResponse(to: request),
-                       Data([0xC0, 2, 0xE0, 0x34, 0x12, 0xA1, 4, 0x33]))
+                       Data([0xE0, 2, 0xE0, 0x34, 0x12, 0xA1, 4, 0x51]))
         XCTAssertNil(Fit3HistoryRequest.wearableResponse(to: request.dropLast()))
         XCTAssertNil(Fit3HistoryRequest.wearableResponse(to: Data([0x43, 0xE0, 1, 0, 4, 2, 1, 1])))
+    }
+
+    func testRecognizesDeviceInfoOnlyWithTheCompleteKnownEnvelope() throws {
+        let date = Date(timeIntervalSince1970: 631_152_500)
+        let read = try XCTUnwrap(Fit3HistoryRequest.read(sequence: 42, through: date))
+        let envelope = Data([0x82, 2, 0xE0, 42, 0]) + read.dropFirst(4)
+        XCTAssertTrue(Fit3HistoryRequest.isDeviceInfoEnvelope(envelope))
+        XCTAssertNil(Fit3HealthRecords.decode(envelope, now: date))
+        XCTAssertFalse(Fit3HistoryRequest.isDeviceInfoEnvelope(envelope.dropLast()))
+        XCTAssertFalse(Fit3HistoryRequest.isDeviceInfoEnvelope(envelope + [0]))
+        for index in [0, 1, 2, 5, 6, 7, 9, 12, 15, 20, 25, 30] {
+            var malformed = envelope
+            malformed[index] ^= 0x80
+            XCTAssertFalse(Fit3HistoryRequest.isDeviceInfoEnvelope(malformed))
+        }
+    }
+
+    func testFragmentsCapabilitySizedMessageAtActualWriteLimit() throws {
+        let message = Fit3AccessoryTransport.Message(service: 10, payload: Data((0..<530).map {
+            UInt8(truncatingIfNeeded: $0)
+        }))
+        var transport = Fit3AccessoryTransport(maximumFrameSize: 500)
+        let frames = try XCTUnwrap(transport.encodedFrames(message, writeLimit: 182))
+        XCTAssertEqual(frames.map(\.count), [182, 182, 182, 18])
+        XCTAssertEqual(Array(frames[0][4..<8]), [2, 0, 10, 10])
+        XCTAssertEqual(Array(frames[1][4..<6]), [4, 1])
+        XCTAssertEqual(Array(frames[3][4..<6]), [6, 3])
+        XCTAssertEqual(frames.compactMap { transport.receive($0) }, [message])
+        XCTAssertNil(transport.encodedFrames(message, writeLimit: 16))
     }
 
     private func frame(_ body: [UInt8]) -> Data {

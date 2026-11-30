@@ -39,7 +39,7 @@ struct Fit3AccessoryTransport {
     }
 
     mutating func receive(_ frame: Data) -> Message? {
-        guard let body = validatedBody(frame) else {
+        guard let body = validatedBody(frame), body[0] & 0xC0 == 0 else {
             partial = nil
             return nil
         }
@@ -72,15 +72,45 @@ struct Fit3AccessoryTransport {
     }
 
     func singleFrame(_ message: Message) -> Data? {
-        let short = maximumFrameSize < 256
-        let prefixSize = short ? 2 : 4
-        guard !message.payload.isEmpty, message.payload.count <= maximumFrameSize - prefixSize - 6 else {
-            return nil
+        guard let frames = encodedFrames(message, writeLimit: maximumFrameSize), frames.count == 1 else { return nil }
+        return frames[0]
+    }
+
+    func encodedFrames(_ message: Message, writeLimit: Int) -> [Data]? {
+        guard (15...512).contains(maximumFrameSize), writeLimit > 0, (1...31).contains(message.service),
+              !message.payload.isEmpty, message.payload.count <= 4_096 else { return nil }
+
+        let prefixSize = maximumFrameSize < 256 ? 2 : 4
+        let bodyBudget = min(writeLimit, maximumFrameSize) - prefixSize - 2
+        let firstCapacity = bodyBudget - 4
+        guard firstCapacity > 0 else { return nil }
+        let firstHeader: [UInt8] = [message.service, message.service]
+        if message.payload.count <= firstCapacity {
+            return [encode(body: [0, 0x40] + firstHeader + message.payload)]
         }
-        let body = [0, 0x40, message.service, message.service] + message.payload
+
+        let continuationCapacity = bodyBudget - 2
+        var frames = [encode(body: [2, 0] + firstHeader + message.payload.prefix(firstCapacity))]
+        var remaining = message.payload.dropFirst(firstCapacity)
+        while !remaining.isEmpty {
+            guard frames.count < 16 else { return nil }
+            let next = remaining.prefix(continuationCapacity)
+            remaining = remaining.dropFirst(next.count)
+            let header: [UInt8] = [remaining.isEmpty ? 6 : 4, UInt8(frames.count)]
+            frames.append(encode(body: header + next))
+        }
+        return frames
+    }
+
+    private func encode(body: [UInt8]) -> Data {
         let size = UInt16(body.count)
-        var prefix = short ? [UInt8(size), UInt8(size)] : Self.bytes(of: size)
-        if !short { prefix += Self.bytes(of: Self.checksum(prefix)) }
+        var prefix: [UInt8]
+        if maximumFrameSize < 256 {
+            prefix = [UInt8(size), UInt8(size)]
+        } else {
+            prefix = Self.bytes(of: size)
+            prefix += Self.bytes(of: Self.checksum(prefix))
+        }
         return Data(prefix + body + Self.bytes(of: Self.checksum(body)))
     }
 

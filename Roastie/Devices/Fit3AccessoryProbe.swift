@@ -15,6 +15,7 @@ final class Fit3AccessoryProbe {
     private var transport: Fit3AccessoryTransport?
     private var reportedHealthChannel = false
     private var reportedSteps = false
+    private var reportedDeviceInfo = false
     private var commands = Set<UInt8>()
     private var recordTypes = Set<UInt8>()
     private var historyChunks = Fit3HistoryChunks()
@@ -129,6 +130,11 @@ final class Fit3AccessoryProbe {
         guard header.count == 6, header[0] == 0x82, header[2] == 0xE0 else { return }
         if recordTypes.insert(header[5]).inserted {
             logger.notice("Health record type \(Int(header[5]), privacy: .public)")
+        }
+        if !reportedDeviceInfo, Fit3HistoryRequest.isDeviceInfoEnvelope(payload) {
+            reportedDeviceInfo = true
+            logger.notice("Received device metadata, not a health batch")
+            return
         }
         guard !reportedSteps,
               let records = Fit3HealthRecords.decode(payload, now: .now),
