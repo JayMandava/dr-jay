@@ -15,6 +15,8 @@ final class Fit3AccessoryProbe {
     private var transport: Fit3AccessoryTransport?
     private var reportedHealthChannel = false
     private var reportedSteps = false
+    private var commands = Set<UInt8>()
+    private var historyChunks = Fit3HistoryChunks()
     private var historySequence: UInt16?
 
     func discover(_ peripheral: CBPeripheral) {
@@ -64,11 +66,16 @@ final class Fit3AccessoryProbe {
             logger.notice("Received a valid service 10 message")
         }
 
-        if message.payload.first == 0x82,
-           let records = Fit3HealthRecords.decode(message.payload, now: .now),
-           !reportedSteps, records.contains(where: { if case .steps = $0 { true } else { false } }) {
-            reportedSteps = true
-            logger.notice("Received and decoded a stored step interval batch")
+        if let header = message.payload.first, commands.insert(header).inserted {
+            logger.notice("Health message header \(Int(header), privacy: .public)")
+        }
+
+        if Fit3HistoryChunks.isChunk(message.payload) {
+            if let batch = historyChunks.receive(message.payload) {
+                reportSteps(in: batch)
+            }
+        } else {
+            reportSteps(in: message.payload)
         }
 
         // The first framed Health packet proves the transport is ready for a read.
@@ -78,6 +85,14 @@ final class Fit3AccessoryProbe {
         } else if let historySequence, Fit3HistoryRequest.accepted(message.payload, sequence: historySequence) {
             logger.notice("Band accepted the stored health read")
         }
+    }
+
+    private func reportSteps(in payload: Data) {
+        guard !reportedSteps, payload.first == 0x82,
+              let records = Fit3HealthRecords.decode(payload, now: .now),
+              records.contains(where: { if case .steps = $0 { true } else { false } }) else { return }
+        reportedSteps = true
+        logger.notice("Received and decoded a stored step interval batch")
     }
 
     private func requestHistory(_ peripheral: CBPeripheral) {

@@ -64,6 +64,21 @@ final class Fit3AccessoryTransportTests: XCTestCase {
         XCTAssertNil(Fit3HistoryRequest.read(sequence: 0, through: at))
     }
 
+    func testAssemblesHealthTransferOnlyAfterItsLastChunk() {
+        var transfer = Fit3HistoryChunks()
+        let first = Data([0x3F, 0, 0, 0, 0, 0, 0x82])
+        let middle = Data([0x3F, 1, 1, 0, 0, 0, 0x07])
+        let last = Data([0x3F, 2, 2, 0, 0, 0, 0xAA])
+        XCTAssertNil(transfer.receive(last))
+        XCTAssertNil(transfer.receive(first))
+        XCTAssertNil(transfer.receive(last))
+        XCTAssertNil(transfer.receive(middle))
+        XCTAssertNil(transfer.receive(first))
+        XCTAssertNil(transfer.receive(middle))
+        XCTAssertEqual(transfer.receive(last), Data([0x82, 0x07, 0xAA]))
+        XCTAssertNil(transfer.receive(last))
+    }
+
     private func frame(_ body: [UInt8]) -> Data {
         let checksum = Fit3AccessoryTransport.checksum(body)
         return Data([UInt8(body.count), UInt8(body.count)] + body + [
