@@ -16,6 +16,7 @@ final class Fit3AccessoryProbe {
     private var reportedHealthChannel = false
     private var reportedSteps = false
     private var commands = Set<UInt8>()
+    private var recordTypes = Set<UInt8>()
     private var historyChunks = Fit3HistoryChunks()
     private var historySequence: UInt16?
 
@@ -88,7 +89,12 @@ final class Fit3AccessoryProbe {
     }
 
     private func reportSteps(in payload: Data) {
-        guard !reportedSteps, payload.first == 0x82,
+        let header = Array(payload.prefix(6))
+        guard header.count == 6, header[0] == 0x82, header[2] == 0xE0 else { return }
+        if recordTypes.insert(header[5]).inserted {
+            logger.notice("Health record type \(Int(header[5]), privacy: .public)")
+        }
+        guard !reportedSteps,
               let records = Fit3HealthRecords.decode(payload, now: .now),
               records.contains(where: { if case .steps = $0 { true } else { false } }) else { return }
         reportedSteps = true
