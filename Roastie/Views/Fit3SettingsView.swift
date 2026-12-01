@@ -12,6 +12,9 @@ struct Fit3SettingsView: View {
             Section {
                 Toggle("Connect Galaxy Fit3", isOn: $enabled)
                     .accessibilityIdentifier("fit3.connect.toggle")
+                if enabled { connectionDetails }
+            } header: {
+                Text("Connection")
             } footer: {
                 Text("Dr Jay connects directly to your band and keeps synced readings on this iPhone.")
             }
@@ -26,36 +29,11 @@ struct Fit3SettingsView: View {
                      ? "Connect your Galaxy Fit3 to use its steps in the daily score."
                      : "The daily score and report use steps from your selected source.")
             }
-            if enabled {
-                Section("Connection") {
-                    switch monitor.phase {
-                    case .idle:
-                        Button("Scan for Galaxy Fit3", action: scan)
-                    case .preparing, .scanning:
-                        ProgressView("Looking for Galaxy Fit3")
-                        candidates
-                    case .ready:
-                        if monitor.candidates.isEmpty { Text("No Galaxy Fit3 found").foregroundStyle(.secondary) }
-                        candidates
-                        Button("Scan again", action: scan)
-                    case .connecting:
-                        ProgressView("Connecting")
-                        Button("Choose another band", action: chooseAnotherBand)
-                    case .listening:
-                        Label("Connected", systemImage: "checkmark.circle")
-                        syncControls
-                        Button("Choose another band", action: chooseAnotherBand)
-                    case .unavailable(let reason, _):
-                        Text(reason).foregroundStyle(.secondary)
-                        Button("Try again", action: scan)
-                        if !rememberedBand.isEmpty { Button("Choose another band", action: chooseAnotherBand) }
-                    }
-                }
-                Section {
-                    Toggle("Count band water in Dr Jay", isOn: $importWater)
-                } footer: {
-                    Text("Two glasses logged on the band count as one bottle in today’s Dr Jay log.")
-                }
+            Section {
+                Toggle("Sync water from band", isOn: $importWater)
+                    .disabled(!enabled)
+            } footer: {
+                Text("Water you log on your Galaxy Fit3 is added to today’s water log. Two glasses count as one bottle.")
             }
         }
         .scrollContentBackground(.hidden)
@@ -71,6 +49,32 @@ struct Fit3SettingsView: View {
         }
     }
 
+    @ViewBuilder
+    private var connectionDetails: some View {
+        switch monitor.phase {
+        case .idle:
+            Button("Scan for Galaxy Fit3", action: scan)
+        case .preparing, .scanning:
+            ProgressView("Looking for Galaxy Fit3")
+            candidates
+        case .ready:
+            if monitor.candidates.isEmpty { Text("No Galaxy Fit3 found").foregroundStyle(.secondary) }
+            candidates
+            Button("Scan again", action: scan)
+        case .connecting:
+            ProgressView("Connecting")
+            Button("Choose another band", action: chooseAnotherBand)
+        case .listening:
+            Label("Connected", systemImage: "checkmark.circle")
+            syncControls
+            Button("Choose another band", action: chooseAnotherBand)
+        case .unavailable(let reason, _):
+            Text(reason).foregroundStyle(.secondary)
+            Button("Try again", action: scan)
+            if !rememberedBand.isEmpty { Button("Choose another band", action: chooseAnotherBand) }
+        }
+    }
+
     private var candidates: some View {
         ForEach(monitor.candidates) { band in
             Button(band.name) { monitor.connect(to: band.id) }
@@ -82,6 +86,7 @@ struct Fit3SettingsView: View {
         switch monitor.syncStatus {
         case .idle, .synced:
             Button("Sync stored readings") { monitor.syncHistory() }
+                .disabled(!monitor.canSyncHistory)
         case .syncing:
             ProgressView("Syncing stored readings")
         case .noNewRecords:

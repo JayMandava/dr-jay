@@ -45,6 +45,15 @@ struct TodayView: View {
         }
     }
 
+    private var stepStatus: String? {
+        switch stepSource {
+        case .appleHealth:
+            return isLoadingSteps || !stepLoadFinished ? "Reading Health…" : nil
+        case .wearable:
+            return wearableEnabled && fit3Monitor.syncStatus == .syncing ? "Syncing wearable…" : nil
+        }
+    }
+
     private var surroundingsHydration: SurroundingsHydration {
         SurroundingsHydration(
             goalBottles: today?.waterGoalBottles ?? settings.waterGoalBottles,
@@ -176,15 +185,14 @@ struct TodayView: View {
                         )
                     }
 
-                    StepCountCard(
-                        stepCount: stepCount,
-                        source: stepSource,
-                        isLoading: stepSource == .appleHealth
-                            ? isLoadingSteps || !stepLoadFinished
-                            : fit3Monitor.syncStatus == .syncing
-                    )
+                    TodayReadingCard(
+                        title: "Steps today", tint: DrJayTheme.primary,
+                        value: stepCount?.formatted(), status: stepStatus, detail: stepSource.label
+                    ) {
+                        WalkingReadingIcon()
+                    }
 
-                    if wearableEnabled { Fit3TodayCards(monitor: fit3Monitor) }
+                    Fit3TodayCards(monitor: fit3Monitor, enabled: wearableEnabled)
 
                     ExerciseTodayCard(summary: exerciseSummary) {
                         Haptics.tap()
@@ -500,45 +508,6 @@ struct TodayView: View {
         case .healthy:
             break
         }
-    }
-}
-
-private struct StepCountCard: View {
-    let stepCount: Int?
-    let source: DailyStepSource
-    let isLoading: Bool
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "figure.walk")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(DrJayTheme.primary)
-                .frame(width: 42, height: 42)
-                .background(DrJayTheme.capri.opacity(0.34), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Steps today")
-                    .font(.headline)
-                if let stepCount {
-                    Text(stepCount.formatted())
-                        .font(.title2.bold().monospacedDigit())
-                } else if isLoading {
-                    Text(source == .appleHealth ? "Reading Health…" : "Syncing wearable…")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("No readable step data")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                Text(source.label)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .clinicalCard()
     }
 }
 
