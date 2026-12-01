@@ -6,13 +6,10 @@ import SwiftUI
 struct LogSleepSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var amount: Double = 1
-    @State private var isReplacingFromHealth = false
-    @State private var healthKitError: String?
 
     let currentTotal: Double?
     let healthKitEnabled: Bool
     let onSave: (Double) -> Void
-    let onReplaceWithHealth: () async -> Bool
 
     private static let presets: [Double] = [0.5, 1, 2, 4, 6, 8]
 
@@ -45,7 +42,11 @@ struct LogSleepSheet: View {
                     .padding(.horizontal, 32)
 
                     if healthKitEnabled {
-                        healthKitControls
+                        Text("Adding sleep switches today to manual tracking. To use the Health total again, edit sleep in today’s history.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 32)
                     }
                 }
                 .padding(.vertical, 24)
@@ -68,45 +69,6 @@ struct LogSleepSheet: View {
             }
         }
         .presentationDetents([.medium])
-    }
-
-    private var healthKitControls: some View {
-        VStack(spacing: 10) {
-            Text("Adding sleep switches today to manual tracking. Health updates won't replace today's total.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-
-            Button {
-                Task {
-                    isReplacingFromHealth = true
-                    healthKitError = nil
-                    let replaced = await onReplaceWithHealth()
-                    isReplacingFromHealth = false
-                    if replaced {
-                        dismiss()
-                    } else {
-                        healthKitError = "No sleep data is currently available in Health."
-                    }
-                }
-            } label: {
-                Label(
-                    isReplacingFromHealth ? "Reading Health…" : "Replace with Health Data",
-                    systemImage: "heart.text.square"
-                )
-            }
-            .buttonStyle(.glass)
-            .tint(DrJayTheme.primary)
-            .disabled(isReplacingFromHealth)
-
-            if let healthKitError {
-                Text(healthKitError)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .multilineTextAlignment(.center)
-            }
-        }
-        .padding(.horizontal, 32)
     }
 
     private func presetButton(_ preset: Double) -> some View {

@@ -1,138 +1,104 @@
 import SwiftUI
 
 struct Fit3TodayCards: View {
-    @State private var monitor = Fit3BluetoothMonitor()
-    @State private var showControls = false
-    @AppStorage(AppConfig.DefaultsKey.wearableEnabled, store: AppConfig.sharedDefaults) private var enabled = false
-    @AppStorage(AppConfig.DefaultsKey.wearableBand, store: AppConfig.sharedDefaults) private var rememberedBand = ""
-    @Environment(\.scenePhase) private var scenePhase
+    let monitor: Fit3BluetoothMonitor
+    @ScaledMetric(relativeTo: .body) private var tileWidth = 130.0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Button {
-                Haptics.tap()
-                showControls = true
-            } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: "applewatch.radiowaves.left.and.right")
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(DrJayTheme.primary)
-                        .frame(width: 42, height: 42)
-                        .background(DrJayTheme.capri.opacity(0.34), in: RoundedRectangle(cornerRadius: 12))
-                        .accessibilityHidden(true)
-                    Text("Wearable").font(.headline)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("fit3.connect.card")
-            .accessibilityValue(Text(enabled ? "On" : "Off"))
+        TimelineView(.periodic(from: .now, by: 5)) { context in
+            card(at: context.date)
+        }
+    }
 
-            if enabled {
-                Divider()
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let live = monitor.reading.flatMap {
-                        context.date.timeIntervalSince($0.receivedAt) < 10 ? $0 : nil
-                    }
-                    row("Heart rate", value: live.map { "\($0.bpm.formatted()) bpm" }, icon: "heart.fill", tint: DrJayTheme.roast)
+    private func card(at now: Date) -> some View {
+        let history = monitor.history
+        let live = monitor.reading.flatMap { now.timeIntervalSince($0.receivedAt) < 10 ? $0 : nil }
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Wearable", systemImage: "applewatch")
+                    .font(.headline)
+                    .foregroundStyle(DrJayTheme.primary)
+                Spacer()
+                refreshButton
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 8)], spacing: 8) {
+                metric("Heart rate", tint: DrJayTheme.roast,
+                       value: (live?.bpm ?? history.heartRate(on: now)).map { "\($0.formatted()) bpm" }) {
+                    heartIcon(live: live)
                 }
-                row("Steps", value: nil, icon: "figure.walk", tint: DrJayTheme.primary)
-                row("Sleep", value: nil, icon: "moon.zzz.fill", tint: DrJayTheme.sleep)
-                row("Blood oxygen", value: nil, icon: "lungs.fill", tint: DrJayTheme.water)
-                row("Workouts", value: nil, icon: "figure.run", tint: DrJayTheme.primary)
+                metric("Synced steps", icon: "figure.walk", tint: DrJayTheme.primary,
+                       value: history.steps(on: now).map { $0.formatted() })
+                metric("Sleep", icon: "moon.zzz.fill", tint: DrJayTheme.sleep,
+                       value: history.sleepHours(at: now).map { "\($0.formatted(.number.precision(.fractionLength(1)))) h" })
+                metric("Blood oxygen", icon: "lungs.fill", tint: DrJayTheme.water,
+                       value: history.bloodOxygen(on: now).map { (Double($0) / 100).formatted(.percent) })
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .clinicalCard()
-        .sheet(isPresented: $showControls) { controlSheet }
-        .task { resumeConnection() }
-        .task(id: reconnectDelay) {
-            guard let delay = reconnectDelay else { return }
-            do { try await Task.sleep(for: delay) } catch { return }
-            guard !Task.isCancelled, reconnectDelay != nil else { return }
-            retry()
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { resumeConnection() }
-        }
-        .onChange(of: enabled) { _, on in
-            if on { resumeConnection() } else { monitor.stop() }
-        }
-        .onChange(of: monitor.connectedID) { _, id in
-            if enabled, let id { rememberedBand = id.uuidString }
-        }
     }
 
-    private var controlSheet: some View {
-        NavigationStack {
-            Form {
-                Toggle("Wearable", isOn: $enabled)
-                    .accessibilityIdentifier("fit3.connect.toggle")
-                if enabled {
-                    switch monitor.phase {
-                    case .idle:
-                        Button("Look for a wearable") { retry() }
-                    case .preparing, .scanning:
-                        ProgressView("Looking for a wearable")
-                        candidates
-                    case .ready:
-                        if monitor.candidates.isEmpty { Text("No wearable found").foregroundStyle(.secondary) }
-                        candidates
-                        Button("Scan again") { retry() }
-                    case .connecting:
-                        ProgressView("Connecting")
-                    case .listening:
-                        Label("Connected", systemImage: "checkmark.circle")
-                    case .unavailable(let reason, _):
-                        Text(reason).foregroundStyle(.secondary)
-                        Button("Try again") { retry() }
-                    }
-                }
-            }
-            .navigationTitle("Wearable")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { showControls = false }
-                }
-            }
-        }
-        .tint(DrJayTheme.primary)
-    }
-
-    private var candidates: some View {
-        ForEach(monitor.candidates) { band in
-            Button(band.name) { monitor.connect(to: band.id) }
-        }
-    }
-
-    private var reconnectDelay: Duration? {
-        guard enabled, scenePhase == .active, UUID(uuidString: rememberedBand) != nil else { return nil }
-        return monitor.phase.reconnectDelay
-    }
-
-    private func resumeConnection() {
-        guard enabled, scenePhase == .active, monitor.phase.restartsOnForeground else { return }
-        retry()
-    }
-
-    private func retry() {
-        monitor.scan(preferredID: UUID(uuidString: rememberedBand))
-    }
-
-    private func row(_ title: String, value: String?, icon: String, tint: Color) -> some View {
-        LabeledContent {
-            Text(value ?? "—")
-                .font(.subheadline.weight(.semibold).monospacedDigit())
-                .accessibilityLabel(value ?? "No reading")
+    private var refreshButton: some View {
+        let syncing = monitor.syncStatus == .syncing
+        let canSync = monitor.canSyncHistory
+        return Button {
+            monitor.syncHistory()
         } label: {
-            Label(title, systemImage: icon)
-                .font(.subheadline)
-                .labelStyle(.titleAndIcon)
+            Group {
+                if syncing {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                }
+            }
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(DrJayTheme.primary)
+        .disabled(syncing || !canSync)
+        .opacity(canSync ? 1 : 0.4)
+        .accessibilityLabel(syncing ? "Syncing wearable readings" : "Refresh wearable readings")
+    }
+
+    private func metric(_ title: String, icon: String, tint: Color, value: String?) -> some View {
+        metric(title, tint: tint, value: value) {
+            Image(systemName: icon)
+        }
+    }
+
+    private func metric<Icon: View>(_ title: String, tint: Color, value: String?,
+                                    @ViewBuilder icon: () -> Icon) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Label { Text(title) } icon: { icon().accessibilityHidden(true) }
+                .font(.caption)
                 .foregroundStyle(tint)
+            Text(value ?? "—")
+                .font(.headline.monospacedDigit())
+                .accessibilityLabel(value ?? "No reading")
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func heartIcon(live reading: Fit3BluetoothMonitor.Reading?) -> some View {
+        if let reading, !reduceMotion {
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                let elapsed = max(0, context.date.timeIntervalSince(reading.receivedAt))
+                let phase = (elapsed * Double(reading.bpm) / 60).truncatingRemainder(dividingBy: 1)
+                let pulse = elapsed < 10 ? max(0, 1 - abs(phase - 0.15) / 0.15) : 0
+                Image(systemName: "heart.fill")
+                    .scaleEffect(1 + 0.25 * pulse)
+            }
+        } else {
+            Image(systemName: "heart.fill")
         }
     }
 }

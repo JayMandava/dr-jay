@@ -27,6 +27,9 @@ struct TodayView: View {
     @State private var reportCommentary: String?
     @State private var isGeneratingReport = false
     @State private var commentaryModels = BrainDumpModelManager.shared
+    @State private var fit3Monitor = Fit3BluetoothMonitor()
+    @AppStorage(AppConfig.DefaultsKey.wearableEnabled, store: AppConfig.sharedDefaults) private var wearableEnabled = false
+    @AppStorage(AppConfig.DefaultsKey.wearableBand, store: AppConfig.sharedDefaults) private var rememberedBand = ""
 
     private var today: DailyLog? { logs.first { $0.dayKey == Date().dayKey } }
 
@@ -167,7 +170,7 @@ struct TodayView: View {
                         loadFinished: stepLoadFinished
                     )
 
-                    Fit3TodayCards()
+                    if wearableEnabled { Fit3TodayCards(monitor: fit3Monitor) }
 
                     ExerciseTodayCard(summary: exerciseSummary) {
                         Haptics.tap()
@@ -241,7 +244,7 @@ struct TodayView: View {
             }
             .tint(DrJayTheme.primary)
             .sheet(isPresented: $showSettings) {
-                SettingsView(settings: $settings, appearance: $appearance, theme: $theme)
+                SettingsView(settings: $settings, appearance: $appearance, theme: $theme, fit3Monitor: fit3Monitor)
             }
             .sheet(isPresented: $showSleepSheet) {
                 LogSleepSheet(
@@ -249,9 +252,6 @@ struct TodayView: View {
                     healthKitEnabled: settings.healthKitEnabled,
                     onSave: { hours in
                         Task { await DayCoordinator.shared.logSleepHours(hours) }
-                    },
-                    onReplaceWithHealth: {
-                        await DayCoordinator.shared.replaceSleepWithHealthData()
                     }
                 )
             }
@@ -304,6 +304,7 @@ struct TodayView: View {
                 onWaterLogged: claimWaterBonusIfFinished
             ))
             .task {
+                resumeWearableConnection()
                 await DayCoordinator.shared.refreshToday()
                 await refreshSteps()
                 presentPendingDailyReportIfNeeded()
@@ -314,10 +315,22 @@ struct TodayView: View {
             }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
+                resumeWearableConnection()
                 Task {
                     await refreshSteps()
                     presentPendingDailyReportIfNeeded()
                 }
+            }
+            .onChange(of: wearableEnabled) { _, enabled in
+                if enabled { resumeWearableConnection() } else { fit3Monitor.stop() }
+            }
+            .onChange(of: fit3Monitor.connectedID) { _, id in
+                if wearableEnabled, let id { rememberedBand = id.uuidString }
+            }
+            .task(id: wearableReconnectDelay) {
+                guard let delay = wearableReconnectDelay else { return }
+                do { try await Task.sleep(for: delay) } catch { return }
+                resumeWearableConnection()
             }
             .onReceive(NotificationCenter.default.publisher(for: .healthStepCountDidChange)) { _ in
                 Task { await refreshSteps() }
@@ -326,6 +339,16 @@ struct TodayView: View {
                 presentPendingDailyReportIfNeeded()
             }
         }
+    }
+
+    private var wearableReconnectDelay: Duration? {
+        guard wearableEnabled, scenePhase == .active, UUID(uuidString: rememberedBand) != nil else { return nil }
+        return fit3Monitor.phase.reconnectDelay
+    }
+
+    private func resumeWearableConnection() {
+        guard wearableEnabled, scenePhase == .active, fit3Monitor.phase.restartsOnForeground else { return }
+        fit3Monitor.scan(preferredID: UUID(uuidString: rememberedBand))
     }
 
     private var dailySummary: DailySummaryResult {

@@ -2,15 +2,14 @@ import XCTest
 @testable import Roastie
 
 final class Fit3HealthRulesTests: XCTestCase {
-    func testRecognizesBothBridgeDisplayNames() {
-        XCTAssertTrue(Fit3HealthRules.isBridgeSource("Fit3Bridge"))
-        XCTAssertTrue(Fit3HealthRules.isBridgeSource("Fit3 Bridge"))
-    }
-
-    func testDoesNotAttributeOtherSourcesToTheBand() {
-        for name in ["iPhone", "Apple Watch", "Samsung Health", "Fit3 Bridge Demo", ""] {
-            XCTAssertFalse(Fit3HealthRules.isBridgeSource(name))
-        }
+    func testStepIntervalsFromRepeatedSyncAreCountedOnce() {
+        let now = Date()
+        let start = Calendar.current.startOfDay(for: now)
+        var history = Fit3History()
+        let first = Fit3HealthRecords.Record.steps(start: start, count: 42)
+        history.merge([first], now: now)
+        history.merge([first, .steps(start: now, count: 20)], now: now)
+        XCTAssertEqual(history.steps(on: now), start == now ? 20 : 62)
     }
 
     func testSleepClipsToNightAndMergesDuplicateAndOverlappingSamples() throws {

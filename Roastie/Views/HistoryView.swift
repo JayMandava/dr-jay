@@ -5,6 +5,11 @@ struct HistoryView: View {
     @Query(sort: \DailyLog.date, order: .reverse) private var logs: [DailyLog]
     @State private var settings = SharedStore.loadSettings()
     @State private var presenceDeleteFailed = false
+    @State private var expandedDays: Set<String>
+
+    init(expandToday: Bool = false) {
+        _expandedDays = State(initialValue: expandToday ? [Date().dayKey] : [])
+    }
 
     private var streakStats: StreakStats { StreakCalculator.calculate(logs: logs) }
 
@@ -49,10 +54,11 @@ struct HistoryView: View {
                     let foodEntries = (log.foodEntries ?? []).sorted { $0.timestamp < $1.timestamp }
                     let exerciseEntries = (log.exerciseEntries ?? []).sorted { $0.timestamp < $1.timestamp }
                     let presenceEntries = (log.presenceEntries ?? []).sorted { $0.timestamp < $1.timestamp }
-                    if foodEntries.isEmpty && exerciseEntries.isEmpty && presenceEntries.isEmpty {
+                    let isToday = log.dayKey == Date().dayKey
+                    if !isToday && foodEntries.isEmpty && exerciseEntries.isEmpty && presenceEntries.isEmpty {
                         daySummary(log)
                     } else {
-                        DisclosureGroup {
+                        DisclosureGroup(isExpanded: expansion(for: log.dayKey)) {
                             if !foodEntries.isEmpty {
                                 Text("Food")
                                     .font(.caption.weight(.semibold))
@@ -77,6 +83,10 @@ struct HistoryView: View {
                                     }
                                 )
                                 .padding(.vertical, 4)
+                            }
+
+                            if isToday {
+                                metricCorrections(for: log)
                             }
 
                             if !exerciseEntries.isEmpty {
@@ -127,6 +137,22 @@ struct HistoryView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text("Your entry has been kept. Please try again.")
+        }
+    }
+
+    private func expansion(for key: String) -> Binding<Bool> {
+        Binding(
+            get: { expandedDays.contains(key) },
+            set: { expanded in
+                if expanded { expandedDays.insert(key) } else { expandedDays.remove(key) }
+            }
+        )
+    }
+
+    private func metricCorrections(for log: DailyLog) -> some View {
+        ForEach(DailyMetricCorrection.Field.allCases) { field in
+            DailyMetricHistoryRow(field: field, log: log, healthKitEnabled: settings.healthKitEnabled)
+                .padding(.vertical, 4)
         }
     }
 

@@ -6,6 +6,8 @@ final class BackupManagerTests: XCTestCase {
         let source = DailyLog(dayKey: "2026-09-23", date: TestSupport.date(23), waterGoalBottles: 5)
         source.surroundingsBonusEarnedAt = TestSupport.date(23, hour: 14)
         source.surroundingsFoodIdeas = ["Dal and rice", "Add a banana as a cool snack."]
+        source.waterCorrections = 2
+        source.sleepCorrections = 1
         source.sleepHours = 7.5
         source.sleepSource = "manual"
         source.waterBottlesLogged = 3
@@ -56,9 +58,11 @@ final class BackupManagerTests: XCTestCase {
         let restored = DailyLog(dayKey: entry.dayKey, date: .distantPast, waterGoalBottles: 1)
         BackupManager.restore(entry, into: restored)
 
-        XCTAssertEqual(payload.version, 12)
+        XCTAssertEqual(payload.version, 13)
         XCTAssertEqual(restored.surroundingsBonusEarnedAt, source.surroundingsBonusEarnedAt)
         XCTAssertEqual(restored.surroundingsFoodIdeas, ["Dal and rice", "Add a banana as a cool snack."])
+        XCTAssertEqual(restored.waterCorrections, 2)
+        XCTAssertEqual(restored.sleepCorrections, 1)
         XCTAssertEqual(restored.date, source.date)
         XCTAssertEqual(restored.sleepHours, source.sleepHours)
         XCTAssertEqual(restored.sleepSource, "manual")

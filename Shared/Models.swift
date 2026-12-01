@@ -176,10 +176,13 @@ final class DailyLog {
     @Attribute(.unique) var dayKey: String
     var date: Date
     var sleepHours: Double?
-    var sleepSource: String // "healthkit" | "manual" | "unknown"
+    var sleepSource: String // "healthkit" | "manual" | "self-report" | "unknown"
     var waterGoalBottles: Int
     var waterBottlesLogged: Int
     var waterTimestamps: [Date]
+    var waterCorrections: Int?
+    var wearableWaterBottlesCredited: Int?
+    var sleepCorrections: Int?
     var checkIns: [CheckInRecord]
     /// Optional so existing SwiftData stores migrate without needing a value
     /// synthesized for rows written before food tracking existed.
@@ -225,6 +228,10 @@ final class DailyLog {
         self.surroundingsBonusEarnedAt = nil
         self.surroundingsFoodPicks = nil
         self.surroundingsFoodIdeas = nil
+    }
+
+    var canEstimateSleepFromSelfReport: Bool {
+        sleepSource == "self-report" || (sleepHours == nil && sleepSource != "healthkit")
     }
 
     /// Coverage and score are derived, not an additional persisted source of truth.

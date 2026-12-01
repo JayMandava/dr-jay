@@ -69,14 +69,27 @@ final class Fit3AccessoryTransportTests: XCTestCase {
         let first = Data([0x3F, 0, 0, 0, 0, 0, 0x82])
         let middle = Data([0x3F, 1, 1, 0, 0, 0, 0x07])
         let last = Data([0x3F, 2, 2, 0, 0, 0, 0xAA])
-        XCTAssertNil(transfer.receive(last))
+        XCTAssertEqual(transfer.receive(last)?.receipt, Data([0x3E, 8, 2, 0, 0, 0]))
         XCTAssertNil(transfer.receive(first))
-        XCTAssertNil(transfer.receive(last))
-        XCTAssertNil(transfer.receive(middle))
+        XCTAssertEqual(transfer.receive(last)?.receipt, Data([0x3E, 8, 2, 0, 0, 0]))
+        XCTAssertEqual(transfer.receive(middle)?.receipt, Data([0x3E, 8, 1, 0, 0, 0]))
         XCTAssertNil(transfer.receive(first))
         XCTAssertNil(transfer.receive(middle))
-        XCTAssertEqual(transfer.receive(last), Data([0x82, 0x07, 0xAA]))
-        XCTAssertNil(transfer.receive(last))
+        let completed = transfer.receive(last)
+        XCTAssertEqual(completed?.payload, Data([0x82, 0x07, 0xAA]))
+        XCTAssertEqual(completed?.receipt, Data([0x3E, 9, 3, 0, 0, 0]))
+        XCTAssertEqual(transfer.receive(last)?.receipt, Data([0x3E, 8, 2, 0, 0, 0]))
+    }
+
+    func testAbandonedHealthTransferRequestsRetryAtMissingChunk() {
+        var transfer = Fit3HistoryChunks()
+        let first = Data([0x3F, 0, 0, 0, 0, 0, 0x82])
+        let last = Data([0x3F, 2, 1, 0, 0, 0, 0x07])
+        XCTAssertNil(transfer.receive(first))
+        XCTAssertEqual(transfer.cancelIncompleteTransfer(), Data([0x3E, 8, 1, 0, 0, 0]))
+        XCTAssertNil(transfer.cancelIncompleteTransfer())
+        XCTAssertNil(transfer.receive(first))
+        XCTAssertEqual(transfer.receive(last)?.payload, Data([0x82, 0x07]))
     }
 
     func testSeparatesCapabilityRequestsFromHistoryAndTruncatedMessages() {
@@ -90,12 +103,25 @@ final class Fit3AccessoryTransportTests: XCTestCase {
         XCTAssertNil(Event(payload: Data([0x43, 0xE0, 1, 0, 4, 2, 1, 1])))
     }
 
-    func testAdvertisesOnlyRecordProtocolInWearableCapabilityReply() {
+    func testAdvertisesHistoryCapabilitiesWithoutCompression() throws {
         let request = Data([0xA0, 1, 0xE0, 0x34, 0x12])
-        XCTAssertEqual(Fit3HistoryRequest.wearableResponse(to: request),
-                       Data([0xE0, 2, 0xE0, 0x34, 0x12, 0xA1, 4, 0x51]))
+        let reply = try XCTUnwrap(Fit3HistoryRequest.wearableResponse(to: request))
+        XCTAssertEqual(reply.prefix(8), Data([0xE0, 14, 0xE0, 0x34, 0x12, 0xA1, 4, 0x51]))
+        XCTAssertEqual(reply.suffix(15), Data([0xB2, 13, 4, 6, 7, 0, 7, 7, 0, 8, 7, 0, 0x37, 7, 0]))
+        XCTAssertGreaterThan(reply.count, 500)
+        XCTAssertTrue(String(decoding: reply, as: UTF8.self).contains(#""compression":false"#))
         XCTAssertNil(Fit3HistoryRequest.wearableResponse(to: request.dropLast()))
         XCTAssertNil(Fit3HistoryRequest.wearableResponse(to: Data([0x43, 0xE0, 1, 0, 4, 2, 1, 1])))
+    }
+
+    func testRepliesEchoFrameworkFieldsAndStoredBatchSequence() throws {
+        let framework = Data([0xA2, 2, 0xE0, 0x17, 0x27, 0xE1, 0x2D, 0x01])
+        let reply = try XCTUnwrap(Fit3HistoryRequest.frameworkResponse(to: framework))
+        XCTAssertEqual(reply.prefix(2), Data([0xE2, 6]))
+        XCTAssertEqual(reply.suffix(6), framework.suffix(6))
+        XCTAssertNil(Fit3HistoryRequest.frameworkResponse(to: framework.dropLast()))
+        let batch = Data([0x82, 3, 0xE0, 0x6D, 0x28, 7])
+        XCTAssertEqual(Fit3HistoryRequest.storedReceipt(for: batch), Data([0x42, 2, 0xE0, 0x6D, 0x28, 4, 2, 1, 1]))
     }
 
     func testRecognizesDeviceInfoOnlyWithTheCompleteKnownEnvelope() throws {

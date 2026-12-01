@@ -52,9 +52,9 @@ enum FoodEntryPersistence {
 enum SiriWaterConfirmation {
     static func run(
         confirm: () async throws -> Void,
-        save: () throws -> SiriLogReceipt
+        save: () async throws -> SiriLogReceipt
     ) async throws -> SiriLogReceipt {
         try await confirm()
-        return try save()
+        return try await save()
     }
 }

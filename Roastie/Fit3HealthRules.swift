@@ -1,10 +1,6 @@
 import Foundation
 
 enum Fit3HealthRules {
-    static func isBridgeSource(_ name: String) -> Bool {
-        name.filter { !$0.isWhitespace }.lowercased() == "fit3bridge"
-    }
-
     static func sleepHours(_ intervals: [DateInterval], within window: DateInterval) -> Double? {
         let clipped = intervals.compactMap { interval -> DateInterval? in
             let start = max(interval.start, window.start)

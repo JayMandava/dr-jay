@@ -10,7 +10,7 @@ import Foundation
 /// reinstall, a new device, or just wanting your history in a plain file.
 enum BackupManager {
     private static let fileName = "dr-jay-backup.json"
-    private static let currentVersion = 12
+    private static let currentVersion = 13
 
     enum BackupError: LocalizedError {
         case unsupportedVersion(Int)
@@ -48,6 +48,9 @@ enum BackupManager {
         var surroundingsBonusEarnedAt: Date? = nil
         /// Missing before version 12 (version 11 stored slot numbers, which are dropped); no food picks are inferred.
         var surroundingsFoodIdeas: [String]? = nil
+        var waterCorrections: Int? = nil
+        var sleepCorrections: Int? = nil
+        var wearableWaterBottlesCredited: Int? = nil
     }
 
     struct BackupPayload: Codable, Equatable {
@@ -94,7 +97,10 @@ enum BackupManager {
                     presenceEntries: $0.presenceEntries,
                     exposureEntries: $0.exposureEntries,
                     surroundingsBonusEarnedAt: $0.surroundingsBonusEarnedAt,
-                    surroundingsFoodIdeas: $0.surroundingsFoodIdeas
+                    surroundingsFoodIdeas: $0.surroundingsFoodIdeas,
+                    waterCorrections: $0.waterCorrections,
+                    sleepCorrections: $0.sleepCorrections,
+                    wearableWaterBottlesCredited: $0.wearableWaterBottlesCredited
                 )
             },
             foodCorrectionMemories: foodCorrectionMemories
@@ -130,6 +136,9 @@ enum BackupManager {
         log.waterGoalBottles = entry.waterGoalBottles
         log.waterBottlesLogged = entry.waterBottlesLogged
         log.waterTimestamps = entry.waterTimestamps
+        log.waterCorrections = max(log.waterCorrections ?? 0, entry.waterCorrections ?? 0)
+        log.sleepCorrections = max(log.sleepCorrections ?? 0, entry.sleepCorrections ?? 0)
+        log.wearableWaterBottlesCredited = entry.wearableWaterBottlesCredited
         log.checkIns = entry.checkIns
         log.foodEntries = entry.foodEntries ?? []
         log.foodScore = entry.foodScore

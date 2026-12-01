@@ -6,10 +6,12 @@ struct SettingsView: View {
     @Binding var settings: AppSettings
     @Binding var appearance: AppAppearance
     @Binding var theme: AppTheme
+    let fit3Monitor: Fit3BluetoothMonitor
     @Environment(\.dismiss) private var dismiss
     @State private var healthKitError: String?
     @State private var showResetConfirmation = false
     @State private var isResetting = false
+    @State private var resetError: String?
     @State private var showImporter = false
     @State private var showShareSheet = false
     @State private var backupError: String?
@@ -50,6 +52,12 @@ struct SettingsView: View {
                     Stepper("Bottle size: \(settings.bottleSizeMl) ml", value: $settings.bottleSizeMl, in: 250...1500, step: 250)
                 }
 
+                Section("Daily history") {
+                    NavigationLink("Edit today’s water or sleep") {
+                        HistoryView(expandToday: true)
+                    }
+                }
+
                 Section {
                     Toggle("Surroundings Awareness", isOn: $settings.surroundingsAwarenessEnabled)
                 } header: {
@@ -58,10 +66,15 @@ struct SettingsView: View {
                     SettingsFootnote("Off by default. Check Weather on Today shares your approximate location and IP address with Open-Meteo. No health logs are sent. The same area also picks food examples on your device. Details in Privacy Policy below.")
                 }
 
-                Section("Apple Health") {
-                    NavigationLink("Galaxy Fit3") {
-                        Fit3HealthView()
+                Section("Wearable") {
+                    NavigationLink {
+                        Fit3SettingsView(monitor: fit3Monitor)
+                    } label: {
+                        Label("Galaxy Fit3", systemImage: "applewatch")
                     }
+                }
+
+                Section("Apple Health") {
                     Text("Healthy range is fixed at 6–9 hours.")
                         .foregroundStyle(.secondary)
                     Toggle("Read sleep from Health", isOn: Binding(
@@ -321,6 +334,7 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(isResetting)
+                    if let resetError { Text(resetError).foregroundStyle(.red) }
                 } footer: {
                     SettingsFootnote("Erases all logged history, including exercise and Presence notes, learned food corrections, streaks, and settings, and starts onboarding over. This can't be undone.")
                 }
@@ -335,7 +349,16 @@ struct SettingsView: View {
             ) {
                 Button("Reset Everything", role: .destructive) {
                     isResetting = true
+                    resetError = nil
                     Task {
+                        do {
+                            try fit3Monitor.eraseHistory()
+                        } catch {
+                            AppLogger.report(error, operation: "Erase Fit3 history during reset", logger: AppLogger.persistence)
+                            resetError = "Dr Jay couldn’t erase wearable readings. Please try again."
+                            isResetting = false
+                            return
+                        }
                         await brainDumpModels.deleteModel()
                         await DayCoordinator.shared.resetAllData()
                         settings = AppSettings()

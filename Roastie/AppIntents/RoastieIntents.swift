@@ -67,7 +67,7 @@ struct LogWaterIntent: AppIntent {
                     dialog: "Log one bottle of WATER in Dr Jay? Cancel if you meant food."
                 )
             },
-            save: { try DayCoordinator.shared.logWithSiri(.water) }
+            save: { try await DayCoordinator.shared.logWithSiri(.water) }
         )
         return .result(dialog: IntentDialog(stringLiteral: receipt.dialog))
     }
@@ -119,7 +119,7 @@ struct ConfirmSleepIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let receipt = try DayCoordinator.shared.logWithSiri(.confirmSleep(met: metGoal))
+        let receipt = try await DayCoordinator.shared.logWithSiri(.confirmSleep(met: metGoal))
         return .result(dialog: IntentDialog(stringLiteral: receipt.dialog))
     }
 }
@@ -143,7 +143,7 @@ struct LogSleepDurationIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let receipt = try DayCoordinator.shared.logWithSiri(.sleep(hours: duration.hours))
+        let receipt = try await DayCoordinator.shared.logWithSiri(.sleep(hours: duration.hours))
         return .result(dialog: IntentDialog(stringLiteral: receipt.dialog))
     }
 }

@@ -78,8 +78,14 @@ enum SiriLogging {
                 } ?? "Sleep is managed by Health, but no hours are available."
                 return SiriLogReceipt(dialog: "\(detail) No changes made. Use Dr Jay to replace Health data manually.", changed: false)
             }
+            if !log.canEstimateSleepFromSelfReport, let hours = log.sleepHours {
+                return SiriLogReceipt(
+                    dialog: "You already logged \(format(hours)) hours of sleep today. No changes made.",
+                    changed: false
+                )
+            }
             log.sleepHours = goalMet ? AppConfig.sleepGoalHours : max(0, AppConfig.sleepGoalHours - 2)
-            log.sleepSource = "manual"
+            log.sleepSource = "self-report"
             kind = .sleep
             met = GoalCalculator.sleepMet(hours: log.sleepHours)
             dialog = "Sleep goal self-report saved as an estimate of \(format(log.sleepHours ?? 0)) hours. Use Log Sleep for an exact duration."

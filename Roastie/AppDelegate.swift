@@ -72,6 +72,7 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         withCompletionHandler completionHandler: @escaping @Sendable () -> Void
     ) {
         let actionIdentifier = response.actionIdentifier
+        let notificationIdentifier = response.notification.request.identifier
         let content = response.notification.request.content
         let opensDailyReport = actionIdentifier == UNNotificationDefaultActionIdentifier
             && content.userInfo[AppConfig.UserInfoKey.destination] as? String
@@ -95,19 +96,19 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
             // HealthKit, persistence, and scheduling refresh path.
             completionHandler()
 
-        case AppConfig.NotificationAction.sleepYes:
+        case AppConfig.NotificationAction.sleepYes, AppConfig.NotificationAction.sleepNo:
             Task { @MainActor in
-                await DayCoordinator.shared.recordSleepSelfReport(met: true)
-                completionHandler()
-            }
-        case AppConfig.NotificationAction.sleepNo:
-            Task { @MainActor in
-                await DayCoordinator.shared.recordSleepSelfReport(met: false)
+                let met = actionIdentifier == AppConfig.NotificationAction.sleepYes
+                if await DayCoordinator.shared.recordSleepSelfReport(met: met) {
+                    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notificationIdentifier])
+                }
                 completionHandler()
             }
         case AppConfig.NotificationAction.waterLog:
             Task { @MainActor in
-                await DayCoordinator.shared.logWaterBottle()
+                if await DayCoordinator.shared.logWaterBottle() {
+                    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notificationIdentifier])
+                }
                 completionHandler()
             }
         default:
