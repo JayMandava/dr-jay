@@ -180,7 +180,10 @@ struct TodayView: View {
 
                     Fit3TodayCards(monitor: fit3Monitor, enabled: wearableEnabled)
 
-                    ExerciseTodayCard(summary: exerciseSummary) {
+                    ExerciseTodayCard(
+                        summary: exerciseSummary,
+                        latestWearableWorkout: today?.exerciseEntries?.last(where: { $0.wearableMetrics != nil })
+                    ) {
                         Haptics.tap()
                         showExerciseSheet = true
                     }

@@ -250,6 +250,12 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
                 }) {
                     importWater()
                 }
+                if records.contains(where: {
+                    if case .workout = $0 { return true }
+                    return false
+                }) {
+                    importWorkouts()
+                }
                 return hasRecentReadings
             } retainUndecoded: { payload in
                 try Fit3History.retainUndecoded(payload, for: bandID)
@@ -305,6 +311,14 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
 
     func syncHistory() {
         accessory?.sync()
+        importWorkouts()
+    }
+
+    private func importWorkouts() {
+        guard AppConfig.importsWearableWorkouts else { return }
+        let workouts = history.workouts
+        guard !workouts.isEmpty else { return }
+        Task { await DayCoordinator.shared.importWearableWorkouts(workouts) }
     }
 
     func importWater() {
@@ -332,6 +346,7 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
         do {
             history = try Fit3History.load(for: band)
             importWater()
+            importWorkouts()
         } catch {
             AppLogger.report(error, operation: "Load Fit3 history", logger: AppLogger.persistence)
         }

@@ -1,6 +1,49 @@
 import Foundation
 
 enum Fit3HealthRecords {
+    struct Workout: Codable, Equatable {
+        let id: UUID
+        let start: Date
+        let end: Date
+        let type: UInt32
+        let durationSeconds: Double
+        let distanceMeters: Double?
+        let calories: Double?
+        let averageHeartRate: Int?
+
+        var exerciseEntry: ExerciseEntry {
+            // Samsung Health predefined exercise types. An unlisted type
+            // keeps its measured duration under the generic workout label.
+            let activity: (String, ExerciseCategory) = switch type {
+            case 1001: ("Walking", .cardio)
+            case 1002: ("Running", .cardio)
+            case 4004: ("Football", .sport)
+            case 6002: ("Tennis", .sport)
+            case 6003: ("Badminton", .sport)
+            case 9001: ("Pilates", .mobility)
+            case 9002: ("Yoga", .mobility)
+            case 10001: ("Stretching", .mobility)
+            case 10004: ("Push-ups", .strength)
+            case 10012: ("Squats", .strength)
+            case 11007: ("Cycling", .cardio)
+            case 13001: ("Hiking", .cardio)
+            case 14001: ("Swimming", .cardio)
+            case 15002: ("Weight machine", .strength)
+            case 15003: ("Exercise bike", .cardio)
+            case 15004: ("Rowing", .cardio)
+            case 15005: ("Treadmill", .cardio)
+            case 15006: ("Elliptical", .cardio)
+            default: ("Wearable workout", .other)
+            }
+            let wholeMinutes = Int(durationSeconds / 60)
+            return ExerciseEntry(id: id, text: activity.0, timestamp: start, category: activity.1,
+                                 durationMinutes: wholeMinutes > 0 ? wholeMinutes : nil,
+                                 wearableMetrics: WearableWorkoutMetrics(distanceMeters: distanceMeters,
+                                                                          calories: calories,
+                                                                          averageHeartRate: averageHeartRate))
+        }
+    }
+
     enum Record: Codable, Equatable {
         case steps(start: Date, count: Int)
         case sleep(DateInterval)
@@ -9,6 +52,7 @@ enum Fit3HealthRecords {
         case water(time: Date, id: Data, servings: Int)
         case stress(time: Date, score: Int)
         case bloodOxygen(time: Date, percent: Int)
+        case workout(Workout)
     }
 
     private static let epoch: TimeInterval = 631_152_000
@@ -40,6 +84,11 @@ enum Fit3HealthRecords {
         case 7: return readStep(&cursor, now: now)
         case 14: return readWater(&cursor, now: now)
         case 17: return readSleepStage(&cursor, now: now)
+        case 128:
+            guard let length = cursor.number(width: 4), length > 0,
+                  let bytes = cursor.take(Int(length)) else { return nil }
+            return (readWorkout(bytes, now: now, sensingWidth: 10) ??
+                    readWorkout(bytes, now: now, sensingWidth: 4)).map(Record.workout)
         case 10, 16, 19, 112:
             guard let length = cursor.number(width: 4), length > 0, length <= 65_536,
                   let bytes = cursor.take(Int(length)) else { return nil }
@@ -47,6 +96,56 @@ enum Fit3HealthRecords {
         default:
             return nil
         }
+    }
+
+    // The length-prefixed workout record contains summary fields and optional
+    // samples. Skip samples and routes using their declared field lengths.
+    private static func readWorkout(_ bytes: ArraySlice<UInt8>, now: Date, sensingWidth: Int) -> Workout? {
+        var cursor = Cursor(Array(bytes))
+        var fields: [UInt8: UInt32] = [:]
+        var seen = Set<UInt8>()
+        var identifier: UUID?
+
+        while !cursor.finished {
+            guard let tag = cursor.byte(), seen.insert(tag).inserted else { return nil }
+            switch tag {
+            case 0x75:
+                guard let raw = cursor.take(16) else { return nil }
+                let hex = raw.map { String(format: "%02x", $0) }.joined()
+                let parts = [hex.prefix(8), hex.dropFirst(8).prefix(4), hex.dropFirst(12).prefix(4),
+                             hex.dropFirst(16).prefix(4), hex.suffix(12)]
+                identifier = UUID(uuidString: parts.joined(separator: "-"))
+            case 1, 2, 3, 5, 0x97, 0x99, 0x11...0x14, 0x16...0x2C, 0x34...0x39, 0x3B, 0x3C, 0x41:
+                guard let value = cursor.number(width: 4) else { return nil }
+                fields[tag] = value
+            case 0x10, 0x15, 0x2D...0x33, 0x3A, 0x3D...0x40, 0x44:
+                guard let length = cursor.number(width: 4), cursor.take(Int(length)) != nil else { return nil }
+            case 0x43:
+                guard cursor.take(sensingWidth) != nil else { return nil }
+            default:
+                return nil
+            }
+        }
+
+        guard let identifier, let startStamp = fields[1], let endStamp = fields[2],
+              let start = date(startStamp, now: now), let end = date(endStamp, now: now),
+              let type = fields[0x14], let milliseconds = fields[0x12], milliseconds > 0 else { return nil }
+        let elapsed = end.timeIntervalSince(start)
+        let duration = Double(milliseconds) / 1_000
+        guard elapsed > 0, duration <= 86_400, duration <= elapsed + 2 else { return nil }
+
+        func measurement(_ tag: UInt8, range: ClosedRange<Double>) -> Double? {
+            guard let bits = fields[tag] else { return nil }
+            let value = Double(Float(bitPattern: bits))
+            return range.contains(value) ? value : nil
+        }
+
+        return Workout(
+            id: identifier, start: start, end: end, type: type, durationSeconds: duration,
+            distanceMeters: measurement(0x13, range: 0.001...1_000_000),
+            calories: measurement(0x11, range: 0.001...20_000),
+            averageHeartRate: measurement(0x26, range: 25...250).map { Int($0.rounded()) }
+        )
     }
 
     // The Fit3 plugin's water record has six tagged fields and no length prefix.

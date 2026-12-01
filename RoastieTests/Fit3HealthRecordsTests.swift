@@ -47,6 +47,34 @@ final class Fit3HealthRecordsTests: XCTestCase {
         XCTAssertNil(Fit3HealthRecords.decode(reading + footer.dropLast(), now: now))
     }
 
+    func testWorkoutUsesMeasuredDurationAndStableIdentifier() throws {
+        let id = UUID(uuidString: "01020304-0506-0708-090A-0B0C0D0E0F10")!
+        var fields = [UInt8(0x75)] + Array(UInt8(1)...UInt8(16))
+        let values: [(UInt8, UInt32)] = [
+            (1, stamp), (2, stamp + 660), (0x12, 600_000), (0x14, 1001),
+            (0x13, Float(800).bitPattern), (0x11, Float(42).bitPattern), (0x26, Float(118).bitPattern)
+        ]
+        for (tag, value) in values { fields += [tag] + le(value) }
+        fields += [0x43] + Array(repeating: 0, count: 10)
+        fields += [0x2D] + le(4) + [0, 1, 2, 3]
+        let bytes = packet(128, fields: fields)
+        let now = date(stamp + 700)
+        let records = try XCTUnwrap(Fit3HealthRecords.decode(bytes, now: now))
+        var history = Fit3History()
+        history.merge(records, now: now)
+        history.merge(records, now: now)
+
+        XCTAssertEqual(history.workouts.count, 1)
+        let entry = try XCTUnwrap(history.workouts.first).exerciseEntry
+        XCTAssertEqual(entry.id, id)
+        XCTAssertEqual(entry.text, "Walking")
+        XCTAssertEqual(entry.durationMinutes, 10)
+        XCTAssertEqual(entry.wearableMetrics?.distanceMeters, 800)
+        XCTAssertEqual(entry.wearableMetrics?.calories, 42)
+        XCTAssertEqual(entry.wearableMetrics?.averageHeartRate, 118)
+        XCTAssertNil(Fit3HealthRecords.decode(bytes.dropLast(), now: now))
+    }
+
     func testTwoWaterRecordsAndTheirReplayCountAsOneBottle() throws {
         let now = date(stamp)
         let records = [UInt8(1), 2].flatMap { id -> [UInt8] in

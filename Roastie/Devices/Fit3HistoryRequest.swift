@@ -105,6 +105,18 @@ enum Fit3HistoryRequest {
             zip([2, 4, 7, 10, 15, 20, 25], UInt8(1)...UInt8(7)).allSatisfy { bytes[$0.0] == $0.1 }
     }
 
+    static func isAuxiliaryBatch(_ payload: Data) -> Bool {
+        // Three fields means the sequence, one dataset and its DeviceInfo footer.
+        // Keep mixed batches on the normal decode path.
+        guard payload.count > 33, payload.starts(with: [0x82, 3, 0xE0]),
+              let type = payload.dropFirst(5).first,
+              isDeviceInfoField(payload.suffix(27)) else { return false }
+        switch type {
+        case 134, 141, 149: return true // Food goal, floors, health preferences.
+        default: return false
+        }
+    }
+
     // DeviceInfo defines separate last-sync, start and end timestamps.
     static func read(sequence: UInt16, lastSync: Date? = nil, from start: Date? = nil, through end: Date) -> Data? {
         let epoch = 631_152_000.0

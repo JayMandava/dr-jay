@@ -139,6 +139,16 @@ final class Fit3AccessoryTransportTests: XCTestCase {
         }
     }
 
+    func testRecognizesOnlySingleDatasetAuxiliaryBatches() throws {
+        let date = Date(timeIntervalSince1970: 631_152_500)
+        let read = try XCTUnwrap(Fit3HistoryRequest.read(sequence: 42, through: date))
+        let footer = read.dropFirst(4)
+        XCTAssertTrue(Fit3HistoryRequest.isAuxiliaryBatch(Data([0x82, 3, 0xE0, 42, 0, 149, 0, 1]) + footer))
+        XCTAssertFalse(Fit3HistoryRequest.isAuxiliaryBatch(Data([0x82, 4, 0xE0, 42, 0, 149, 0, 1]) + footer))
+        XCTAssertFalse(Fit3HistoryRequest.isAuxiliaryBatch(Data([0x82, 3, 0xE0, 42, 0, 16, 0, 1]) + footer))
+        XCTAssertFalse(Fit3HistoryRequest.isAuxiliaryBatch(Data([0x82, 3, 0xE0, 42, 0, 149, 0, 1]) + footer.dropLast()))
+    }
+
     func testFragmentsCapabilitySizedMessageAtActualWriteLimit() throws {
         let message = Fit3AccessoryTransport.Message(service: 10, payload: Data((0..<530).map {
             UInt8(truncatingIfNeeded: $0)

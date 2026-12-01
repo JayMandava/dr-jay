@@ -51,6 +51,7 @@ enum BackupManager {
         var waterCorrections: Int? = nil
         var sleepCorrections: Int? = nil
         var wearableWaterBottlesCredited: Int? = nil
+        var importedWearableWorkoutIDs: [UUID]? = nil
     }
 
     struct BackupPayload: Codable, Equatable {
@@ -100,7 +101,8 @@ enum BackupManager {
                     surroundingsFoodIdeas: $0.surroundingsFoodIdeas,
                     waterCorrections: $0.waterCorrections,
                     sleepCorrections: $0.sleepCorrections,
-                    wearableWaterBottlesCredited: $0.wearableWaterBottlesCredited
+                    wearableWaterBottlesCredited: $0.wearableWaterBottlesCredited,
+                    importedWearableWorkoutIDs: $0.importedWearableWorkoutIDs
                 )
             },
             foodCorrectionMemories: foodCorrectionMemories
@@ -146,6 +148,9 @@ enum BackupManager {
         log.foodScoreIsCurrent = entry.foodScoreIsCurrent ?? false
         log.foodScoreVersion = entry.foodScoreVersion
         log.exerciseEntries = entry.exerciseEntries ?? []
+        let importedWorkoutIDs = (log.importedWearableWorkoutIDs ?? []) + (entry.importedWearableWorkoutIDs ?? [])
+        log.importedWearableWorkoutIDs = importedWorkoutIDs.isEmpty
+            ? nil : Set(importedWorkoutIDs).sorted { $0.uuidString < $1.uuidString }
         log.presenceEntries = entry.presenceEntries ?? []
         log.exposureEntries = entry.exposureEntries ?? []
         log.surroundingsBonusEarnedAt = entry.surroundingsBonusEarnedAt

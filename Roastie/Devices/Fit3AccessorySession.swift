@@ -232,9 +232,13 @@ final class Fit3AccessorySession {
                 guard let records = Fit3HealthRecords.decode(payload, now: .now) else {
                     try retainUndecoded(payload)
                     guard send(receipt) else { return }
-                    receivedUnsupported = true
-                    logEvent("undecoded record retained")
-                    if isSyncing { scheduleFinish(after: .seconds(35), status: resultAfterIdle) }
+                    if Fit3HistoryRequest.isAuxiliaryBatch(payload) {
+                        logEvent("auxiliary record retained")
+                    } else {
+                        receivedUnsupported = true
+                        logEvent("undecoded record retained")
+                        if isSyncing { scheduleFinish(after: .seconds(35), status: resultAfterIdle) }
+                    }
                     return
                 }
                 let hasRecentReadings = try store(records)

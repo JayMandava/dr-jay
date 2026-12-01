@@ -75,6 +75,13 @@ struct Fit3History: Codable, Equatable {
         }
     }
 
+    var workouts: [Fit3HealthRecords.Workout] {
+        records.compactMap { record in
+            guard case .workout(let workout) = record else { return nil }
+            return workout
+        }
+    }
+
     private static var directory: URL {
         URL.applicationSupportDirectory.appending(path: "Fit3", directoryHint: .isDirectory)
     }
@@ -161,10 +168,11 @@ struct Fit3History: Codable, Equatable {
 
 private extension Fit3HealthRecords.Record {
     struct Key: Hashable {
-        enum Kind: Int { case steps, sleep, stage, heartRate, stress, oxygen, water }
+        enum Kind: Int { case steps, sleep, stage, heartRate, stress, oxygen, water, workout }
         let kind: Kind
         let time: Date
         var id: Data? = nil
+        var workoutID: UUID? = nil
     }
 
     var key: Key {
@@ -176,11 +184,13 @@ private extension Fit3HealthRecords.Record {
         case .water(_, let id, _): Key(kind: .water, time: .distantPast, id: id)
         case .stress(let time, _): Key(kind: .stress, time: time)
         case .bloodOxygen(let time, _): Key(kind: .oxygen, time: time)
+        case .workout(let workout): Key(kind: .workout, time: .distantPast, workoutID: workout.id)
         }
     }
 
     var timestamp: Date {
         if case .water(let time, _, _) = self { return time }
+        if case .workout(let workout) = self { return workout.end }
         return key.time
     }
 }

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ExerciseTodayCard: View {
     let summary: ExerciseSummary
+    let latestWearableWorkout: ExerciseEntry?
     let onLogExercise: () -> Void
 
     var body: some View {
@@ -36,9 +37,20 @@ struct ExerciseTodayCard: View {
                     }
                 }
                 if summary.scoredEntryCount < summary.entryCount {
-                    Text("Entries without explicit minutes are saved but do not affect the score.")
+                    Text("Entries without a scored duration do not affect the score.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+                if let workout = latestWearableWorkout {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label(workout.text, systemImage: "applewatch")
+                            .font(.subheadline.weight(.medium))
+                        if let detail = workout.wearableMetrics?.detail, !detail.isEmpty {
+                            Text(detail)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
         }

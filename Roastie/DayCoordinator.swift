@@ -450,6 +450,59 @@ final class DayCoordinator {
         return entry
     }
 
+    func importWearableWorkouts(_ workouts: [Fit3HealthRecords.Workout]) async {
+        guard !workouts.isEmpty,
+              AppConfig.importsWearableWorkouts,
+              let earliest = workouts.map(\.start).min() else { return }
+        let settings = SharedStore.loadSettings()
+        let calendar = Calendar.current
+        let earliestDay = calendar.startOfDay(for: earliest).addingTimeInterval(-172_800)
+        let logs: [DailyLog]
+        do {
+            logs = try context.fetch(FetchDescriptor<DailyLog>(predicate: #Predicate { $0.date >= earliestDay }))
+        } catch {
+            AppLogger.report(error, operation: "Read workout history for wearable import", logger: AppLogger.persistence)
+            return
+        }
+        var byDay = Dictionary(uniqueKeysWithValues: logs.map { ($0.dayKey, $0) })
+        var importedIDs = Set(logs.flatMap { ($0.importedWearableWorkoutIDs ?? []) + ($0.exerciseEntries ?? []).map(\.id) })
+        var previous: [(log: DailyLog, entries: [ExerciseEntry]?, ids: [UUID]?)] = []
+        var inserted: [DailyLog] = []
+        for (dayKey, group) in Dictionary(grouping: workouts, by: { $0.start.dayKey }) {
+            let entries = group.filter { importedIDs.insert($0.id).inserted }.map(\.exerciseEntry)
+            guard let first = entries.first else { continue }
+            let log: DailyLog
+            if let existing = byDay[dayKey] {
+                log = existing
+                previous.append((log, log.exerciseEntries, log.importedWearableWorkoutIDs))
+            } else {
+                log = DailyLog(dayKey: dayKey, date: calendar.startOfDay(for: first.timestamp),
+                               waterGoalBottles: settings.waterGoalBottles)
+                context.insert(log)
+                byDay[dayKey] = log
+                inserted.append(log)
+            }
+            log.exerciseEntries = ((log.exerciseEntries ?? []) + entries).sorted { $0.timestamp < $1.timestamp }
+            log.importedWearableWorkoutIDs = (log.importedWearableWorkoutIDs ?? []) + entries.map(\.id)
+        }
+        guard !previous.isEmpty || !inserted.isEmpty else { return }
+        guard saveContext(operation: "Import wearable workouts") else {
+            for item in previous {
+                item.log.exerciseEntries = item.entries
+                item.log.importedWearableWorkoutIDs = item.ids
+            }
+            for log in inserted { context.delete(log) }
+            return
+        }
+        persistBackup()
+        let todayKey = Date.now.dayKey
+        if previous.contains(where: { $0.log.dayKey == todayKey }) || inserted.contains(where: { $0.dayKey == todayKey }),
+           let today = byDay[todayKey] {
+            NotificationManager.invalidateDailySummary(for: todayKey)
+            await pushSnapshot(log: today, settings: settings)
+        }
+    }
+
     func deleteExerciseEntry(entryID: UUID, dayKey: String) async {
         guard let log = log(for: dayKey), var entries = log.exerciseEntries else { return }
         entries.removeAll { $0.id == entryID }
@@ -679,6 +732,7 @@ final class DayCoordinator {
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableBand)
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableFrameSizes)
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableWaterImport)
+        AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableWorkoutImport)
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.dailyStepSource)
 
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()

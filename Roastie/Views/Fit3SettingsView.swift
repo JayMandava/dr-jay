@@ -7,6 +7,7 @@ struct Fit3SettingsView: View {
     @AppStorage(AppConfig.DefaultsKey.wearableEnabled, store: AppConfig.sharedDefaults) private var enabled = false
     @AppStorage(AppConfig.DefaultsKey.wearableBand, store: AppConfig.sharedDefaults) private var rememberedBand = ""
     @AppStorage(AppConfig.DefaultsKey.wearableWaterImport, store: AppConfig.sharedDefaults) private var importWater = false
+    @AppStorage(AppConfig.DefaultsKey.wearableWorkoutImport, store: AppConfig.sharedDefaults) private var importWorkouts = false
 
     var body: some View {
         Form {
@@ -36,6 +37,12 @@ struct Fit3SettingsView: View {
             } footer: {
                 Text("Water you log on your Galaxy Fit3 is added to today’s water log. Two glasses count as one bottle.")
             }
+            Section {
+                Toggle("Import band workouts", isOn: $importWorkouts)
+                    .disabled(!enabled)
+            } footer: {
+                Text("Add synced workouts to Exercise and count their duration toward Movement. Saved workouts stay in your history if you turn this off.")
+            }
         }
         .scrollContentBackground(.hidden)
         .background(DrJayTheme.canvas)
@@ -50,6 +57,9 @@ struct Fit3SettingsView: View {
                 monitor.importWater()
                 monitor.syncHistory()
             }
+        }
+        .onChange(of: importWorkouts) { _, enabled in
+            if enabled { monitor.syncHistory() }
         }
     }
 

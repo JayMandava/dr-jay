@@ -38,6 +38,7 @@ enum AppConfig {
         static let wearableBand = "fit3.wearable.band"
         static let wearableFrameSizes = "fit3.wearable.frameSizes"
         static let wearableWaterImport = "fit3.wearable.waterImport"
+        static let wearableWorkoutImport = "fit3.wearable.workoutImport"
         static let dailyStepSource = "daily.stepSource"
         static let snapshot = "today.snapshot"
         static let settings = "app.settings"
@@ -50,6 +51,12 @@ enum AppConfig {
         static let brainDumpModelProvider = "brainDump.modelProvider"
         static let brainDumpModelVerification = "brainDump.modelVerification"
         static let pendingDailyReportPresentation = "notification.pendingDailyReportPresentation"
+    }
+
+    static var importsWearableWorkouts: Bool {
+        let defaults = sharedDefaults
+        return defaults.bool(forKey: DefaultsKey.wearableEnabled)
+            && defaults.bool(forKey: DefaultsKey.wearableWorkoutImport)
     }
 
     static let dailyRefreshTaskID = "dev.jeyanth.roastie.dailyrefresh"

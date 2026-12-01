@@ -151,8 +151,22 @@ struct ExerciseEntry: Codable, Hashable, Identifiable, Sendable {
     var text: String
     var timestamp: Date
     var category: ExerciseCategory
-    /// Only an explicit duration in the user's text is stored and scored.
+    /// Manually entered or measured workout duration.
     var durationMinutes: Int?
+    var wearableMetrics: WearableWorkoutMetrics? = nil
+}
+
+struct WearableWorkoutMetrics: Codable, Hashable, Sendable {
+    let distanceMeters: Double?
+    let calories: Double?
+    let averageHeartRate: Int?
+
+    var detail: String {
+        let distance = distanceMeters.map { "\(($0 / 1_000).formatted(.number.precision(.fractionLength(0...2)))) km" }
+        let energy = calories.map { "\($0.formatted(.number.precision(.fractionLength(0)))) kcal" }
+        let heartRate = averageHeartRate.map { "\($0) bpm avg" }
+        return [distance, energy, heartRate].compactMap { $0 }.joined(separator: " · ")
+    }
 }
 
 enum FoodScoreBand: String, Codable, Equatable, Sendable {
@@ -194,6 +208,7 @@ final class DailyLog {
     var foodScoreVersion: Int?
     /// Optional keeps existing SwiftData stores migratable.
     var exerciseEntries: [ExerciseEntry]?
+    var importedWearableWorkoutIDs: [UUID]?
     /// Optional so pre-Presence stores can migrate without synthesized history.
     var presenceEntries: [PresenceEntry]?
     /// Optional keeps stores from before hidden exposure tracking migratable.

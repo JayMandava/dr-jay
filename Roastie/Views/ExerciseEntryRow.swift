@@ -19,12 +19,19 @@ struct ExerciseEntryRow: View {
                 if let minutes = entry.durationMinutes {
                     Text("·")
                     Text("\(minutes) min")
+                } else if entry.wearableMetrics != nil {
+                    Text("· Under 1 min")
                 } else {
                     Text("· Duration not provided")
                 }
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+            if let metrics = entry.wearableMetrics {
+                Text(metrics.detail.isEmpty ? "Wearable" : "Wearable · \(metrics.detail)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .swipeActions {
             Button(role: .destructive, action: onDelete) {
