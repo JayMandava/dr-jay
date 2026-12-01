@@ -171,20 +171,6 @@ struct TodayView: View {
                         )
                     }
 
-                    if settings.surroundingsAwarenessEnabled {
-                        SurroundingsCard(
-                            weather: surroundingsWeather.snapshot,
-                            isLoading: surroundingsWeather.isLoading,
-                            statusMessage: surroundingsWeather.statusMessage,
-                            waterBonusEarnedAt: today?.surroundingsBonusEarnedAt,
-                            waterPending: (waterRemainingAtCheck ?? 0) > 0 && today?.surroundingsBonusEarnedAt == nil,
-                            foodPicks: today?.surroundingsFoodIdeas ?? [],
-                            hydration: surroundingsHydration,
-                            onRefresh: { surroundingsWeather.refresh() },
-                            onPickFood: { await DayCoordinator.shared.claimSurroundingsFoodPick(idea: $0) }
-                        )
-                    }
-
                     TodayReadingCard(
                         title: "Steps today", tint: DrJayTheme.primary,
                         value: stepCount?.formatted(), status: stepStatus, detail: stepSource.label
@@ -202,6 +188,20 @@ struct TodayView: View {
                     PresenceCard(summary: PresenceSummary(entries: today?.presenceEntries ?? [])) {
                         Haptics.tap()
                         showPresenceSheet = true
+                    }
+
+                    if settings.surroundingsAwarenessEnabled {
+                        SurroundingsCard(
+                            weather: surroundingsWeather.snapshot,
+                            isLoading: surroundingsWeather.isLoading,
+                            statusMessage: surroundingsWeather.statusMessage,
+                            waterBonusEarnedAt: today?.surroundingsBonusEarnedAt,
+                            waterPending: (waterRemainingAtCheck ?? 0) > 0 && today?.surroundingsBonusEarnedAt == nil,
+                            foodPicks: today?.surroundingsFoodIdeas ?? [],
+                            hydration: surroundingsHydration,
+                            onRefresh: { surroundingsWeather.refresh() },
+                            onPickFood: { await DayCoordinator.shared.claimSurroundingsFoodPick(idea: $0) }
+                        )
                     }
 
                     Button {
