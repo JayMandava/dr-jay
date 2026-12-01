@@ -19,7 +19,7 @@ struct TodayView: View {
     @State private var isLoggingWater = false
     @State private var loggedFoodResult: FoodEntry?
     @State private var foodFeedback: FoodFeedback?
-    @State private var stepCount: Int?
+    @State private var healthStepCount: Int?
     @State private var isLoadingSteps = false
     @State private var stepLoadFinished = false
     @State private var showDailyReport = false
@@ -30,8 +30,20 @@ struct TodayView: View {
     @State private var fit3Monitor = Fit3BluetoothMonitor()
     @AppStorage(AppConfig.DefaultsKey.wearableEnabled, store: AppConfig.sharedDefaults) private var wearableEnabled = false
     @AppStorage(AppConfig.DefaultsKey.wearableBand, store: AppConfig.sharedDefaults) private var rememberedBand = ""
+    @AppStorage(AppConfig.DefaultsKey.dailyStepSource, store: AppConfig.sharedDefaults) private var stepSource = DailyStepSource.appleHealth
 
     private var today: DailyLog? { logs.first { $0.dayKey == Date().dayKey } }
+
+    private var stepCount: Int? {
+        switch stepSource {
+        case .appleHealth:
+            return healthStepCount
+        case .wearable:
+            guard wearableEnabled, let band = UUID(uuidString: rememberedBand),
+                  fit3Monitor.historyBand == band else { return nil }
+            return fit3Monitor.history.steps(on: .now)
+        }
+    }
 
     private var surroundingsHydration: SurroundingsHydration {
         SurroundingsHydration(
@@ -166,8 +178,10 @@ struct TodayView: View {
 
                     StepCountCard(
                         stepCount: stepCount,
-                        isLoading: isLoadingSteps,
-                        loadFinished: stepLoadFinished
+                        source: stepSource,
+                        isLoading: stepSource == .appleHealth
+                            ? isLoadingSteps || !stepLoadFinished
+                            : fit3Monitor.syncStatus == .syncing
                     )
 
                     if wearableEnabled { Fit3TodayCards(monitor: fit3Monitor) }
@@ -323,6 +337,16 @@ struct TodayView: View {
             }
             .onChange(of: wearableEnabled) { _, enabled in
                 if enabled { resumeWearableConnection() } else { fit3Monitor.stop() }
+                if stepSource == .wearable { Task { await DayCoordinator.shared.refreshDailySummary() } }
+            }
+            .onChange(of: rememberedBand) {
+                if stepSource == .wearable { Task { await DayCoordinator.shared.refreshDailySummary() } }
+            }
+            .onChange(of: stepSource) {
+                Task {
+                    await refreshSteps()
+                    await DayCoordinator.shared.refreshDailySummary()
+                }
             }
             .onChange(of: fit3Monitor.connectedID) { _, id in
                 if wearableEnabled, let id { rememberedBand = id.uuidString }
@@ -417,6 +441,7 @@ struct TodayView: View {
     }
 
     private func refreshSteps() async {
+        guard stepSource == .appleHealth else { return }
         guard HealthKitManager.shared.isAvailable else {
             stepLoadFinished = true
             return
@@ -427,10 +452,10 @@ struct TodayView: View {
             stepLoadFinished = true
         }
         do {
-            stepCount = try await HealthKitManager.shared.stepsToday()
+            healthStepCount = try await HealthKitManager.shared.stepsToday()
         } catch {
             AppLogger.report(error, operation: "Read steps for Today", logger: AppLogger.health)
-            stepCount = nil
+            healthStepCount = nil
         }
     }
 
@@ -480,8 +505,8 @@ struct TodayView: View {
 
 private struct StepCountCard: View {
     let stepCount: Int?
+    let source: DailyStepSource
     let isLoading: Bool
-    let loadFinished: Bool
 
     var body: some View {
         HStack(spacing: 14) {
@@ -497,8 +522,8 @@ private struct StepCountCard: View {
                 if let stepCount {
                     Text(stepCount.formatted())
                         .font(.title2.bold().monospacedDigit())
-                } else if isLoading || !loadFinished {
-                    Text("Reading Health…")
+                } else if isLoading {
+                    Text(source == .appleHealth ? "Reading Health…" : "Syncing wearable…")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 } else {
@@ -506,7 +531,7 @@ private struct StepCountCard: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
-                Text("Today · Apple Health")
+                Text(source.label)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -564,7 +589,7 @@ private struct DailyReportSheet: View {
                             ForEach(result.weightBreakdown, id: \.metric) { item in
                                 WeightRow(item: item)
                             }
-                            Text("Available metrics are rebalanced to 100%. Movement uses the stronger of Health steps or explicitly logged exercise minutes.")
+                            Text("Available metrics are rebalanced to 100%. Movement uses whichever scores higher, steps from your selected source or logged exercise.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

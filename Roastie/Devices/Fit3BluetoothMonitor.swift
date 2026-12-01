@@ -54,7 +54,7 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
     @ObservationIgnored private let measurement = CBUUID(string: "2A37")
 
     @ObservationIgnored private var accessory: Fit3AccessorySession?
-    @ObservationIgnored private var historyBand: UUID?
+    private(set) var historyBand: UUID?
 
     func scan(preferredID: UUID? = nil) {
         stop()
@@ -235,10 +235,15 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
                 self?.syncStatus = status
             } store: { [weak self] records in
                 guard let self else { throw CancellationError() }
+                let now = Date.now
+                let previousSteps = history.steps(on: now)
                 var updated = history
-                let hasRecentReadings = updated.merge(records, now: .now)
+                let hasRecentReadings = updated.merge(records, now: now)
                 try updated.save(for: bandID)
                 history = updated
+                if DailyStepSource.selected == .wearable, updated.steps(on: now) != previousSteps {
+                    Task { await DayCoordinator.shared.refreshDailySummary() }
+                }
                 if records.contains(where: {
                     if case .water = $0 { return true }
                     return false

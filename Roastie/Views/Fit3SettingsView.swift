@@ -5,6 +5,7 @@ struct Fit3SettingsView: View {
     @AppStorage(AppConfig.DefaultsKey.wearableEnabled, store: AppConfig.sharedDefaults) private var enabled = false
     @AppStorage(AppConfig.DefaultsKey.wearableBand, store: AppConfig.sharedDefaults) private var rememberedBand = ""
     @AppStorage(AppConfig.DefaultsKey.wearableWaterImport, store: AppConfig.sharedDefaults) private var importWater = false
+    @AppStorage(AppConfig.DefaultsKey.dailyStepSource, store: AppConfig.sharedDefaults) private var stepSource = DailyStepSource.appleHealth
 
     var body: some View {
         Form {
@@ -13,6 +14,17 @@ struct Fit3SettingsView: View {
                     .accessibilityIdentifier("fit3.connect.toggle")
             } footer: {
                 Text("Dr Jay connects directly to your band and keeps synced readings on this iPhone.")
+            }
+            Section {
+                Picker("Step source", selection: $stepSource) {
+                    ForEach(DailyStepSource.allCases, id: \.self) { source in
+                        Text(source.label).tag(source)
+                    }
+                }
+            } footer: {
+                Text(stepSource == .wearable && !enabled
+                     ? "Connect your Galaxy Fit3 to use its steps in the daily score."
+                     : "The daily score and report use steps from your selected source.")
             }
             if enabled {
                 Section("Connection") {

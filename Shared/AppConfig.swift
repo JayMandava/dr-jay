@@ -38,6 +38,7 @@ enum AppConfig {
         static let wearableBand = "fit3.wearable.band"
         static let wearableFrameSizes = "fit3.wearable.frameSizes"
         static let wearableWaterImport = "fit3.wearable.waterImport"
+        static let dailyStepSource = "daily.stepSource"
         static let snapshot = "today.snapshot"
         static let settings = "app.settings"
         static let appearance = "app.appearance"
@@ -116,6 +117,22 @@ enum AppConfig {
         }
 
         return developmentExpiry(in: profile)
+    }
+}
+
+enum DailyStepSource: String, CaseIterable {
+    case appleHealth, wearable
+
+    static var selected: Self {
+        AppConfig.sharedDefaults.string(forKey: AppConfig.DefaultsKey.dailyStepSource)
+            .flatMap(Self.init(rawValue:)) ?? .appleHealth
+    }
+
+    var label: String {
+        switch self {
+        case .appleHealth: "Apple Health"
+        case .wearable: "Wearable"
+        }
     }
 }
 

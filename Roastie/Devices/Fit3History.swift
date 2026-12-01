@@ -80,13 +80,15 @@ struct Fit3History: Codable, Equatable {
     }
 
     static func load(for band: UUID) throws -> Self {
-        let file = directory.appending(path: band.uuidString + ".json")
-        var history = Self()
-        if FileManager.default.fileExists(atPath: file.path) {
-            history = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
-        }
+        var history = try loadSaved(for: band)
         try history.recoverPending(for: band, now: .now)
         return history
+    }
+
+    static func loadSaved(for band: UUID) throws -> Self {
+        let file = directory.appending(path: band.uuidString + ".json")
+        guard FileManager.default.fileExists(atPath: file.path) else { return Self() }
+        return try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
     }
 
     func save(for band: UUID) throws {

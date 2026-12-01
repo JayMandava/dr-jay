@@ -679,6 +679,7 @@ final class DayCoordinator {
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableBand)
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableFrameSizes)
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableWaterImport)
+        AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.dailyStepSource)
 
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
@@ -845,17 +846,16 @@ final class DayCoordinator {
         await NotificationManager.refreshTodayCheckIns(settings: SharedStore.loadSettings())
     }
 
+    func refreshDailySummary() async {
+        await pushSnapshot(log: todayLog(), settings: SharedStore.loadSettings())
+    }
+
     private func pushSnapshot(log: DailyLog, settings: AppSettings) async {
         guard log.dayKey == Date().dayKey else { return }
         storeSnapshot(log: log)
-        let steps: Int?
-        do {
-            steps = try await HealthKitManager.shared.stepsToday()
-        } catch {
-            AppLogger.report(error, operation: "Read steps for daily summary", logger: AppLogger.health)
-            steps = nil
-        }
-        guard log.dayKey == Date().dayKey else { return }
+        let source = DailyStepSource.selected
+        let steps = await stepsForDailySummary(source: source)
+        guard log.dayKey == Date().dayKey, source == DailyStepSource.selected else { return }
         let summaryInput = DailySummaryInput(
             sleepHours: log.sleepHours,
             waterBottlesLogged: log.waterBottlesLogged,
@@ -871,6 +871,24 @@ final class DayCoordinator {
             settings: settings,
             dailySummaryInput: summaryInput
         )
+    }
+
+    private func stepsForDailySummary(source: DailyStepSource) async -> Int? {
+        do {
+            switch source {
+            case .appleHealth:
+                return try await HealthKitManager.shared.stepsToday()
+            case .wearable:
+                let defaults = AppConfig.sharedDefaults
+                guard defaults.bool(forKey: AppConfig.DefaultsKey.wearableEnabled),
+                      let id = defaults.string(forKey: AppConfig.DefaultsKey.wearableBand),
+                      let band = UUID(uuidString: id) else { return nil }
+                return try Fit3History.loadSaved(for: band).steps(on: .now)
+            }
+        } catch {
+            AppLogger.report(error, operation: "Read \(source.label) steps for daily summary", logger: AppLogger.health)
+            return nil
+        }
     }
 
     private func nextCheckInLabel(settings: AppSettings) -> String {
