@@ -266,7 +266,10 @@ struct TodayView: View {
             }
             .tint(DrJayTheme.primary)
             .sheet(isPresented: $showSettings) {
-                SettingsView(settings: $settings, appearance: $appearance, theme: $theme, fit3Monitor: fit3Monitor)
+                SettingsView(
+                    settings: $settings, appearance: $appearance, theme: $theme,
+                    stepSource: $stepSource, fit3Monitor: fit3Monitor
+                )
             }
             .sheet(isPresented: $showSleepSheet) {
                 LogSleepSheet(
@@ -451,6 +454,7 @@ struct TodayView: View {
     private func refreshSteps() async {
         guard stepSource == .appleHealth else { return }
         guard HealthKitManager.shared.isAvailable else {
+            healthStepCount = nil
             stepLoadFinished = true
             return
         }

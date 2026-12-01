@@ -2,10 +2,11 @@ import SwiftUI
 
 struct Fit3SettingsView: View {
     let monitor: Fit3BluetoothMonitor
+    @Binding var stepSource: DailyStepSource
+    let onSelectAppleHealth: () -> Void
     @AppStorage(AppConfig.DefaultsKey.wearableEnabled, store: AppConfig.sharedDefaults) private var enabled = false
     @AppStorage(AppConfig.DefaultsKey.wearableBand, store: AppConfig.sharedDefaults) private var rememberedBand = ""
     @AppStorage(AppConfig.DefaultsKey.wearableWaterImport, store: AppConfig.sharedDefaults) private var importWater = false
-    @AppStorage(AppConfig.DefaultsKey.dailyStepSource, store: AppConfig.sharedDefaults) private var stepSource = DailyStepSource.appleHealth
 
     var body: some View {
         Form {
@@ -41,6 +42,9 @@ struct Fit3SettingsView: View {
         .navigationTitle("Galaxy Fit3")
         .navigationBarTitleDisplayMode(.inline)
         .tint(DrJayTheme.primary)
+        .onChange(of: stepSource) { _, source in
+            if source == .appleHealth { onSelectAppleHealth() }
+        }
         .onChange(of: importWater) { _, enabled in
             if enabled {
                 monitor.importWater()

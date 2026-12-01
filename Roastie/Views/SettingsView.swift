@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Binding var settings: AppSettings
     @Binding var appearance: AppAppearance
     @Binding var theme: AppTheme
+    @Binding var stepSource: DailyStepSource
     let fit3Monitor: Fit3BluetoothMonitor
     @Environment(\.dismiss) private var dismiss
     @State private var healthKitError: String?
@@ -68,7 +69,7 @@ struct SettingsView: View {
 
                 Section("Wearable") {
                     NavigationLink {
-                        Fit3SettingsView(monitor: fit3Monitor)
+                        Fit3SettingsView(monitor: fit3Monitor, stepSource: $stepSource, onSelectAppleHealth: requestStepAccess)
                     } label: {
                         Label("Galaxy Fit3", systemImage: "applewatch")
                     }
@@ -421,8 +422,12 @@ struct SettingsView: View {
         Task {
             defer { isRequestingStepAccess = false }
             do {
-                try await HealthKitManager.shared.requestStepAuthorization()
+                if try await !HealthKitManager.shared.isStepAccessConfigured() {
+                    try await HealthKitManager.shared.requestStepAuthorization()
+                }
                 healthKitError = nil
+                NotificationCenter.default.post(name: .healthStepCountDidChange, object: nil)
+                await DayCoordinator.shared.refreshDailySummary()
             } catch {
                 AppLogger.report(error, operation: "Request step access", logger: AppLogger.health)
                 healthKitError = error.localizedDescription
