@@ -30,8 +30,9 @@ enum DailyReportGenerator {
         let generated: String?
 
         switch provider {
-        case .gemma:
+        case .gemma, .gemmaE4B:
             generated = await generateWithGemma(
+                provider: provider,
                 target: target,
                 intensity: intensity
             )
@@ -72,6 +73,7 @@ enum DailyReportGenerator {
     }
 
     private static func generateWithGemma(
+        provider: BrainDumpModelProvider,
         target: RoastTarget,
         intensity: RoastIntensity
     ) async -> String? {
@@ -84,7 +86,8 @@ enum DailyReportGenerator {
                 instructions: RoastStyleContract.modelInstructions(
                     target: target,
                     intensity: intensity
-                )
+                ),
+                provider: provider
             )
         } catch {
             AppLogger.report(error, operation: "Generate Gemma daily report roast", logger: AppLogger.food)

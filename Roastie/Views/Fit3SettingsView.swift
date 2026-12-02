@@ -7,6 +7,7 @@ struct Fit3SettingsView: View {
     @AppStorage(AppConfig.DefaultsKey.wearableEnabled, store: AppConfig.sharedDefaults) private var enabled = false
     @AppStorage(AppConfig.DefaultsKey.wearableBand, store: AppConfig.sharedDefaults) private var rememberedBand = ""
     @AppStorage(AppConfig.DefaultsKey.wearableWaterImport, store: AppConfig.sharedDefaults) private var importWater = false
+    @AppStorage(AppConfig.DefaultsKey.wearableSleepImport, store: AppConfig.sharedDefaults) private var importSleep = false
     @AppStorage(AppConfig.DefaultsKey.wearableWorkoutImport, store: AppConfig.sharedDefaults) private var importWorkouts = false
 
     var body: some View {
@@ -38,6 +39,12 @@ struct Fit3SettingsView: View {
                 Text("Water you log on your Galaxy Fit3 is added to today’s water log. Two glasses count as one bottle.")
             }
             Section {
+                Toggle("Sync sleep from band", isOn: $importSleep)
+                    .disabled(!enabled)
+            } footer: {
+                Text("Use last night’s Galaxy Fit3 sleep for today’s log and score. Entries you log or edit yourself take priority.")
+            }
+            Section {
                 Toggle("Import band workouts", isOn: $importWorkouts)
                     .disabled(!enabled)
             } footer: {
@@ -60,6 +67,10 @@ struct Fit3SettingsView: View {
         }
         .onChange(of: importWorkouts) { _, enabled in
             if enabled { monitor.syncHistory() }
+        }
+        .onChange(of: importSleep) { _, enabled in
+            if enabled { monitor.syncHistory() }
+            Task { await DayCoordinator.shared.refreshToday() }
         }
     }
 

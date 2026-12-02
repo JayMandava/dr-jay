@@ -33,8 +33,9 @@ enum InsightsNarrativeGenerator {
 
         let generated: String?
         switch provider {
-        case .gemma:
+        case .gemma, .gemmaE4B:
             generated = await generateWithGemma(
+                provider: provider,
                 target: target,
                 intensity: intensity,
                 previousCommentary: previousCommentary
@@ -77,6 +78,7 @@ enum InsightsNarrativeGenerator {
     }
 
     private static func generateWithGemma(
+        provider: BrainDumpModelProvider,
         target: RoastTarget,
         intensity: RoastIntensity,
         previousCommentary: String?
@@ -90,7 +92,8 @@ enum InsightsNarrativeGenerator {
                 instructions: RoastStyleContract.modelInstructions(
                     target: target,
                     intensity: intensity
-                )
+                ),
+                provider: provider
             )
         } catch {
             AppLogger.report(error, operation: "Generate Gemma insights roast", logger: AppLogger.food)

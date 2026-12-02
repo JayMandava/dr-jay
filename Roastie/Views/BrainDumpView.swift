@@ -372,7 +372,7 @@ private enum BrainDumpResponder {
             if let classifiedRoute, classifiedRoute != .conversation {
                 return fixedReply(for: classifiedRoute)
             }
-            if provider == .gemma, classifiedRoute == nil {
+            if provider.artifact != nil, classifiedRoute == nil {
                 return fallback(for: text)
             }
 
@@ -380,8 +380,8 @@ private enum BrainDumpResponder {
             switch provider {
             case .apple:
                 generated = await generateWithApple(conversation: conversation)
-            case .gemma:
-                generated = await generateWithGemma(conversation: conversation)
+            case .gemma, .gemmaE4B:
+                generated = await generateWithGemma(conversation: conversation, provider: provider)
             }
             if let generated,
                BrainDumpOutputValidator.allows(generated) {
@@ -469,7 +469,7 @@ private enum BrainDumpResponder {
         }
     }
 
-    private static func generateWithGemma(conversation: [BrainDumpMessage]) async -> String? {
+    private static func generateWithGemma(conversation: [BrainDumpMessage], provider: BrainDumpModelProvider) async -> String? {
         let turns = conversation.suffix(7).map { message in
             BrainDumpConversationTurn(
                 role: message.role == .user ? "user" : "assistant",
@@ -479,7 +479,8 @@ private enum BrainDumpResponder {
         do {
             let text = try await GemmaBrainDumpService.shared.respond(
                 to: turns,
-                instructions: instructions
+                instructions: instructions,
+                provider: provider
             )
             guard !text.isEmpty else { return nil }
             return text

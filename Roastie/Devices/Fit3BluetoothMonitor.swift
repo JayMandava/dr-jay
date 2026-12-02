@@ -54,6 +54,7 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
     @ObservationIgnored private let measurement = CBUUID(string: "2A37")
 
     @ObservationIgnored private var accessory: Fit3AccessorySession?
+    @ObservationIgnored private var lastForegroundSleepSync: Date?
     private(set) var historyBand: UUID?
 
     func scan(preferredID: UUID? = nil) {
@@ -244,6 +245,14 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
                 if DailyStepSource.selected == .wearable, updated.steps(on: now) != previousSteps {
                     Task { await DayCoordinator.shared.refreshDailySummary() }
                 }
+                if AppConfig.importsWearableSleep, records.contains(where: {
+                    switch $0 {
+                    case .sleep, .sleepStage: true
+                    default: false
+                    }
+                }) {
+                    Task { await DayCoordinator.shared.refreshWearableSleep() }
+                }
                 if records.contains(where: {
                     if case .water = $0 { return true }
                     return false
@@ -312,6 +321,15 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
     func syncHistory() {
         accessory?.sync()
         importWorkouts()
+    }
+
+    func syncSleepOnForeground() {
+        guard AppConfig.importsWearableSleep, let accessory else { return }
+        let now = Date.now
+        if let lastForegroundSleepSync,
+           (0..<900).contains(now.timeIntervalSince(lastForegroundSleepSync)) { return }
+        lastForegroundSleepSync = now
+        accessory.sync()
     }
 
     private func importWorkouts() {

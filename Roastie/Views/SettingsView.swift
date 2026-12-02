@@ -22,6 +22,8 @@ struct SettingsView: View {
     @State private var isStepAccessConfigured: Bool?
     @State private var isRequestingStepAccess = false
 
+    @AppStorage(AppConfig.DefaultsKey.foodPhotoMetal, store: AppConfig.sharedDefaults) private var foodPhotoMetal = false
+
     var body: some View {
         NavigationStack {
             Form {
@@ -176,44 +178,25 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    if brainDumpModels.isReady {
-                        Picker(
-                            "On-device model",
-                            selection: Binding(
-                                get: { brainDumpModels.selectedProvider },
-                                set: { brainDumpModels.select($0) }
-                            )
-                        ) {
-                            ForEach(BrainDumpModelProvider.allCases) { provider in
-                                Text(provider.label).tag(provider)
-                            }
+                    Picker(
+                        "On-device model",
+                        selection: Binding(
+                            get: { brainDumpModels.selectedProvider },
+                            set: { brainDumpModels.select($0) }
+                        )
+                    ) {
+                        ForEach(brainDumpModels.availableProviders) { provider in
+                            Text(provider.label).tag(provider)
                         }
-                    } else {
-                        LabeledContent("On-device model", value: BrainDumpModelProvider.apple.label)
                     }
-
-                    brainDumpModelStatus
-
-                    switch brainDumpModels.state {
-                    case .notDownloaded, .failed:
-                        Button {
-                            brainDumpModels.download()
-                        } label: {
-                            Label("Download Gemma 4 E2B", systemImage: "arrow.down.circle")
-                        }
-                    case .ready:
-                        Button(role: .destructive) {
-                            Task { await brainDumpModels.deleteModel() }
-                        } label: {
-                            Label("Delete Gemma Model", systemImage: "trash")
-                        }
-                    case .downloading, .verifying:
-                        EmptyView()
+                    ForEach(brainDumpModels.downloads, id: \.artifact) { download in
+                        brainDumpModelStatus(download)
                     }
+                    Toggle("Use Metal for Gemma photos", isOn: $foodPhotoMetal)
                 } header: {
-                    Text("Extended Commentary")
+                    Text("On-device Models")
                 } footer: {
-                    SettingsFootnote("Used by Brain Dump, Daily Report, and Insights. Apple Intelligence remains the default. Gemma is an optional 2.59 GB download, runs entirely on device, and is excluded from backups. Conversations and generated commentary are never saved.")
+                    SettingsFootnote("Used for photo recognition, Brain Dump, Daily Report, and Insights. Metal is experimental and uses the same Gemma download. Photos fall back to CPU if Metal is unavailable.")
                 }
 
                 Section {
@@ -360,7 +343,7 @@ struct SettingsView: View {
                             isResetting = false
                             return
                         }
-                        await brainDumpModels.deleteModel()
+                        await brainDumpModels.deleteAllModels()
                         await DayCoordinator.shared.resetAllData()
                         settings = AppSettings()
                         appearance = .system
@@ -450,31 +433,42 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
-    private var brainDumpModelStatus: some View {
-        switch brainDumpModels.state {
-        case .notDownloaded:
-            Label("Gemma not downloaded", systemImage: "externaldrive")
-                .foregroundStyle(.secondary)
+    private func brainDumpModelStatus(_ download: BrainDumpModelDownload) -> some View {
+        switch download.state {
+        case .notDownloaded, .failed:
+            if case .failed(let message) = download.state {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(DrJayTheme.roast)
+            }
+            Button {
+                download.download()
+            } label: {
+                Label {
+                    Text("Download \(download.artifact.label) · \(download.artifact.downloadSize)")
+                } icon: {
+                    Image(systemName: "arrow.down.circle")
+                }
+            }
+            .disabled(brainDumpModels.hasDownloadInProgress)
         case .downloading:
             VStack(alignment: .leading, spacing: 6) {
-                ProgressView(value: brainDumpModels.downloadProgress)
-                Text("Downloading \(brainDumpModels.downloadProgress.formatted(.percent.precision(.fractionLength(0))))")
+                ProgressView(value: download.downloadProgress)
+                Text("Downloading \(download.artifact.label) \(download.downloadProgress.formatted(.percent.precision(.fractionLength(0))))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         case .verifying:
             HStack(spacing: 8) {
                 ProgressView()
-                Text("Checking integrity and starting LiteRT…")
+                Text("Verifying \(download.artifact.label)…")
             }
             .foregroundStyle(.secondary)
         case .ready:
-            Label("Gemma verified and ready", systemImage: "checkmark.seal.fill")
-                .foregroundStyle(.green)
-        case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .font(.caption)
-                .foregroundStyle(DrJayTheme.roast)
+            LabeledContent(download.artifact.label, value: "Ready")
+            Button("Delete \(download.artifact.label)", systemImage: "trash", role: .destructive) {
+                Task { await brainDumpModels.deleteModel(download) }
+            }
         }
     }
 

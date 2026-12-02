@@ -41,11 +41,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         handleEventsForBackgroundURLSession identifier: String,
         completionHandler: @escaping () -> Void
     ) {
-        guard identifier == "dev.jeyanth.roastie.gemma-model-download" else {
-            completionHandler()
-            return
-        }
-        BrainDumpModelManager.shared.handleBackgroundEvents(completionHandler: completionHandler)
+        BrainDumpModelManager.shared.handleBackgroundEvents(identifier: identifier, completionHandler: completionHandler)
     }
 
     private func handleDailyRefresh(task: BGProcessingTask) {

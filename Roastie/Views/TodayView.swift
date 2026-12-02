@@ -344,6 +344,7 @@ struct TodayView: View {
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
                 resumeWearableConnection()
+                fit3Monitor.syncSleepOnForeground()
                 Task {
                     await refreshSteps()
                     presentPendingDailyReportIfNeeded()
@@ -355,6 +356,7 @@ struct TodayView: View {
             }
             .onChange(of: rememberedBand) {
                 if stepSource == .wearable { Task { await DayCoordinator.shared.refreshDailySummary() } }
+                if AppConfig.importsWearableSleep { Task { await DayCoordinator.shared.refreshWearableSleep() } }
             }
             .onChange(of: stepSource) {
                 Task {

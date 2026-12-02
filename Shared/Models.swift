@@ -190,7 +190,7 @@ final class DailyLog {
     @Attribute(.unique) var dayKey: String
     var date: Date
     var sleepHours: Double?
-    var sleepSource: String // "healthkit" | "manual" | "self-report" | "unknown"
+    var sleepSource: String // "healthkit" | "wearable" | "manual" | "self-report" | "unknown"
     var waterGoalBottles: Int
     var waterBottlesLogged: Int
     var waterTimestamps: [Date]

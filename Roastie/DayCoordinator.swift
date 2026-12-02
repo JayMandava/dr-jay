@@ -137,7 +137,7 @@ final class DayCoordinator {
     }
 
     /// Call on launch, foreground, and daily background refresh: pulls fresh
-    /// sleep from HealthKit (if enabled), recomputes the snapshot, and syncs
+    /// sleep from the configured source, recomputes the snapshot, and syncs
     /// the Live Activity.
     func refreshToday() async {
         migrateLegacyFoodCorrectionsIfNeeded()
@@ -156,12 +156,15 @@ final class DayCoordinator {
         // A manual entry or self-report is an explicit choice for today's total. Once made,
         // foreground refreshes leave it alone unless the user explicitly
         // chooses the Health total in today’s history.
-        if settings.healthKitEnabled,
-           HealthKitManager.shared.isAvailable,
-           log.sleepSource != "manual",
-           log.sleepSource != "self-report" {
+        if AppConfig.importsWearableSleep {
+            updateWearableSleep(in: log, at: .now)
+        } else if settings.healthKitEnabled,
+                  HealthKitManager.shared.isAvailable,
+                  log.sleepSource != "manual",
+                  log.sleepSource != "self-report" {
             do {
                 if let hours = try await HealthKitManager.shared.sleepHoursLastNight(),
+                   !AppConfig.importsWearableSleep, log.dayKey == Date.now.dayKey,
                    log.sleepSource != "manual", log.sleepSource != "self-report" {
                     log.sleepHours = hours
                     log.sleepSource = "healthkit"
@@ -180,6 +183,41 @@ final class DayCoordinator {
         await pushSnapshot(log: log, settings: settings)
         await syncLiveActivity(log: log)
         persistBackup()
+    }
+
+    func refreshWearableSleep() async {
+        guard AppConfig.importsWearableSleep else { return }
+        let log = todayLog()
+        guard updateWearableSleep(in: log, at: .now) else { return }
+        await pushSnapshot(log: log, settings: SharedStore.loadSettings())
+        await syncLiveActivity(log: log)
+        persistBackup()
+    }
+
+    @discardableResult
+    private func updateWearableSleep(in log: DailyLog, at now: Date) -> Bool {
+        guard log.dayKey == now.dayKey,
+              log.sleepSource != "manual", log.sleepSource != "self-report",
+              log.sleepSource != "healthkit" || (log.sleepCorrections ?? 0) == 0,
+              let rawID = AppConfig.sharedDefaults.string(forKey: AppConfig.DefaultsKey.wearableBand),
+              let bandID = UUID(uuidString: rawID) else { return false }
+        do {
+            guard let hours = try Fit3History.loadSaved(for: bandID).sleepHours(at: now),
+                  hours.isFinite, hours > 0, hours <= 24,
+                  log.sleepHours != hours || log.sleepSource != "wearable" else { return false }
+            let previous = (log.sleepHours, log.sleepSource)
+            log.sleepHours = hours
+            log.sleepSource = "wearable"
+            guard saveContext(operation: "Save wearable sleep") else {
+                (log.sleepHours, log.sleepSource) = previous
+                return false
+            }
+            NotificationManager.invalidateDailySummary(for: log.dayKey)
+            return true
+        } catch {
+            AppLogger.report(error, operation: "Read Fit3 sleep history", logger: AppLogger.persistence)
+            return false
+        }
     }
 
     // MARK: - Logging
@@ -732,6 +770,7 @@ final class DayCoordinator {
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableBand)
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableFrameSizes)
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableWaterImport)
+        AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableSleepImport)
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableWorkoutImport)
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.dailyStepSource)
 

@@ -28,6 +28,8 @@
 	<false/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Dr Jay uses Bluetooth only when you choose to connect to your Galaxy Fit3 for health readings.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a meal photo so Dr Jay can suggest a food description on your device.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Dr Jay reads sleep and steps for your daily report.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
