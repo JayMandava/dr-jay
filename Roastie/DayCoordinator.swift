@@ -137,7 +137,7 @@ final class DayCoordinator {
     }
 
     /// Call on launch, foreground, and daily background refresh: pulls fresh
-    /// sleep from HealthKit (if enabled), recomputes the snapshot, and syncs
+    /// sleep from the configured source, recomputes the snapshot, and syncs
     /// the Live Activity.
     func refreshToday() async {
         migrateLegacyFoodCorrectionsIfNeeded()
@@ -153,14 +153,19 @@ final class DayCoordinator {
             saveContext(operation: "Reconcile today's water goal")
         }
 
-        // A manual entry is an explicit choice for today's total. Once made,
+        // A manual entry or self-report is an explicit choice for today's total. Once made,
         // foreground refreshes leave it alone unless the user explicitly
-        // chooses "Replace with Health Data" from the sleep sheet.
-        if settings.healthKitEnabled,
-           HealthKitManager.shared.isAvailable,
-           log.sleepSource != "manual" {
+        // chooses the Health total in today’s history.
+        if AppConfig.importsWearableSleep {
+            updateWearableSleep(in: log, at: .now)
+        } else if settings.healthKitEnabled,
+                  HealthKitManager.shared.isAvailable,
+                  log.sleepSource != "manual",
+                  log.sleepSource != "self-report" {
             do {
-                if let hours = try await HealthKitManager.shared.sleepHoursLastNight() {
+                if let hours = try await HealthKitManager.shared.sleepHoursLastNight(),
+                   !AppConfig.importsWearableSleep, log.dayKey == Date.now.dayKey,
+                   log.sleepSource != "manual", log.sleepSource != "self-report" {
                     log.sleepHours = hours
                     log.sleepSource = "healthkit"
                     saveContext(operation: "Save Health sleep data")
@@ -180,10 +185,64 @@ final class DayCoordinator {
         persistBackup()
     }
 
+    func refreshWearableSleep() async {
+        guard AppConfig.importsWearableSleep else { return }
+        let log = todayLog()
+        guard updateWearableSleep(in: log, at: .now) else { return }
+        await pushSnapshot(log: log, settings: SharedStore.loadSettings())
+        await syncLiveActivity(log: log)
+        persistBackup()
+    }
+
+    @discardableResult
+    private func updateWearableSleep(in log: DailyLog, at now: Date) -> Bool {
+        guard log.dayKey == now.dayKey,
+              log.sleepSource != "manual", log.sleepSource != "self-report",
+              log.sleepSource != "healthkit" || (log.sleepCorrections ?? 0) == 0,
+              let rawID = AppConfig.sharedDefaults.string(forKey: AppConfig.DefaultsKey.wearableBand),
+              let bandID = UUID(uuidString: rawID) else { return false }
+        do {
+            guard let hours = try Fit3History.loadSaved(for: bandID).sleepHours(at: now),
+                  hours.isFinite, hours > 0, hours <= 24,
+                  log.sleepHours != hours || log.sleepSource != "wearable" else { return false }
+            let previous = (log.sleepHours, log.sleepSource)
+            log.sleepHours = hours
+            log.sleepSource = "wearable"
+            guard saveContext(operation: "Save wearable sleep") else {
+                (log.sleepHours, log.sleepSource) = previous
+                return false
+            }
+            NotificationManager.invalidateDailySummary(for: log.dayKey)
+            return true
+        } catch {
+            AppLogger.report(error, operation: "Read Fit3 sleep history", logger: AppLogger.persistence)
+            return false
+        }
+    }
+
     // MARK: - Logging
 
-    /// Persist and return a truthful Siri receipt without awaiting ancillary work.
-    func logWithSiri(_ action: SiriLogAction) throws -> SiriLogReceipt {
+    func correctTodayMetric(_ correction: DailyMetricCorrection, dayKey: String) async throws {
+        let now = Date()
+        guard dayKey == now.dayKey else { throw DailyMetricCorrection.Failure.pastDay }
+        let log = todayLog()
+        try correction.apply(to: log, now: now) { self.saveContext(operation: "Save daily metric correction") }
+        NotificationManager.invalidateDailySummary(for: dayKey)
+
+        let settings = SharedStore.loadSettings()
+        let kind = correction.field.checkKind
+        let met = kind == .water
+            ? GoalCalculator.waterMet(bottlesLogged: log.waterBottlesLogged, goal: log.waterGoalBottles)
+            : GoalCalculator.sleepMet(hours: log.sleepHours)
+        _ = await generateAndRecord(kind: kind, window: currentWindow(settings: settings), met: met,
+                                    log: log, settings: settings, useOnDeviceModel: false)
+        await pushSnapshot(log: log, settings: settings)
+        await syncLiveActivity(log: log)
+        persistBackup()
+    }
+
+    /// Persist and refresh check-ins before returning a truthful Siri receipt.
+    func logWithSiri(_ action: SiriLogAction) async throws -> SiriLogReceipt {
         let settings = SharedStore.loadSettings()
         guard settings.onboardingComplete else { throw SiriLoggingError.onboardingRequired }
         let log = todayLog()
@@ -193,7 +252,7 @@ final class DayCoordinator {
             save: { self.saveContext(operation: "Save Siri entry") }
         )
         if receipt.changed {
-            storeSnapshot(log: log)
+            await refreshMetricCheckIns(log: log)
             // Best effort only: a background Siri invocation may be suspended.
             // The record and receipt do not depend on this task finishing.
             Task { @MainActor in
@@ -228,6 +287,7 @@ final class DayCoordinator {
     @discardableResult
     func logWaterBottle(useOnDeviceModel: Bool = true) async -> Bool {
         let log = todayLog()
+        guard log.waterBottlesLogged < Int.max else { return false }
         let previousCount = log.waterBottlesLogged
         let previousTimestamps = log.waterTimestamps
         log.waterBottlesLogged += 1
@@ -237,7 +297,6 @@ final class DayCoordinator {
             log.waterTimestamps = previousTimestamps
             return false
         }
-
         let settings = SharedStore.loadSettings()
         let window = currentWindow(settings: settings)
         let met = GoalCalculator.waterMet(bottlesLogged: log.waterBottlesLogged, goal: log.waterGoalBottles)
@@ -247,6 +306,32 @@ final class DayCoordinator {
         await syncLiveActivity(log: log)
         persistBackup()
         return true
+    }
+
+    func importWearableWater(servings: Int, dayKey: String) async {
+        guard dayKey == Date().dayKey,
+              AppConfig.sharedDefaults.bool(forKey: AppConfig.DefaultsKey.wearableWaterImport) else { return }
+        let bottles = servings / 2
+        guard bottles > 0 else { return }
+        let log = todayLog()
+        let previousCredit = log.wearableWaterBottlesCredited
+        let previousCount = log.waterBottlesLogged
+        let previousTimestamps = log.waterTimestamps
+        let additional = bottles - max(0, previousCredit ?? 0)
+        guard additional > 0, previousCount <= Int.max - additional else { return }
+        log.wearableWaterBottlesCredited = bottles
+        log.waterBottlesLogged += additional
+        log.waterTimestamps.append(contentsOf: repeatElement(Date.now, count: additional))
+        guard saveContext(operation: "Import wearable water") else {
+            log.wearableWaterBottlesCredited = previousCredit
+            log.waterBottlesLogged = previousCount
+            log.waterTimestamps = previousTimestamps
+            return
+        }
+        persistBackup()
+        await refreshMetricCheckIns(log: log)
+        await pushSnapshot(log: log, settings: SharedStore.loadSettings())
+        await syncLiveActivity(log: log)
     }
 
     /// Free-form manual sleep entry — logged any time, same as water, not
@@ -266,7 +351,6 @@ final class DayCoordinator {
             log.sleepSource = previousSource
             return false
         }
-
         let settings = SharedStore.loadSettings()
         let window = currentWindow(settings: settings)
         let met = GoalCalculator.sleepMet(hours: total)
@@ -402,6 +486,59 @@ final class DayCoordinator {
         await pushSnapshot(log: log, settings: settings)
         persistBackup()
         return entry
+    }
+
+    func importWearableWorkouts(_ workouts: [Fit3HealthRecords.Workout]) async {
+        guard !workouts.isEmpty,
+              AppConfig.importsWearableWorkouts,
+              let earliest = workouts.map(\.start).min() else { return }
+        let settings = SharedStore.loadSettings()
+        let calendar = Calendar.current
+        let earliestDay = calendar.startOfDay(for: earliest).addingTimeInterval(-172_800)
+        let logs: [DailyLog]
+        do {
+            logs = try context.fetch(FetchDescriptor<DailyLog>(predicate: #Predicate { $0.date >= earliestDay }))
+        } catch {
+            AppLogger.report(error, operation: "Read workout history for wearable import", logger: AppLogger.persistence)
+            return
+        }
+        var byDay = Dictionary(uniqueKeysWithValues: logs.map { ($0.dayKey, $0) })
+        var importedIDs = Set(logs.flatMap { ($0.importedWearableWorkoutIDs ?? []) + ($0.exerciseEntries ?? []).map(\.id) })
+        var previous: [(log: DailyLog, entries: [ExerciseEntry]?, ids: [UUID]?)] = []
+        var inserted: [DailyLog] = []
+        for (dayKey, group) in Dictionary(grouping: workouts, by: { $0.start.dayKey }) {
+            let entries = group.filter { importedIDs.insert($0.id).inserted }.map(\.exerciseEntry)
+            guard let first = entries.first else { continue }
+            let log: DailyLog
+            if let existing = byDay[dayKey] {
+                log = existing
+                previous.append((log, log.exerciseEntries, log.importedWearableWorkoutIDs))
+            } else {
+                log = DailyLog(dayKey: dayKey, date: calendar.startOfDay(for: first.timestamp),
+                               waterGoalBottles: settings.waterGoalBottles)
+                context.insert(log)
+                byDay[dayKey] = log
+                inserted.append(log)
+            }
+            log.exerciseEntries = ((log.exerciseEntries ?? []) + entries).sorted { $0.timestamp < $1.timestamp }
+            log.importedWearableWorkoutIDs = (log.importedWearableWorkoutIDs ?? []) + entries.map(\.id)
+        }
+        guard !previous.isEmpty || !inserted.isEmpty else { return }
+        guard saveContext(operation: "Import wearable workouts") else {
+            for item in previous {
+                item.log.exerciseEntries = item.entries
+                item.log.importedWearableWorkoutIDs = item.ids
+            }
+            for log in inserted { context.delete(log) }
+            return
+        }
+        persistBackup()
+        let todayKey = Date.now.dayKey
+        if previous.contains(where: { $0.log.dayKey == todayKey }) || inserted.contains(where: { $0.dayKey == todayKey }),
+           let today = byDay[todayKey] {
+            NotificationManager.invalidateDailySummary(for: todayKey)
+            await pushSnapshot(log: today, settings: settings)
+        }
     }
 
     func deleteExerciseEntry(entryID: UUID, dayKey: String) async {
@@ -544,45 +681,30 @@ final class DayCoordinator {
         }
     }
 
-    /// Explicitly discards today's manual total in favor of the latest
-    /// HealthKit value. Returns false when HealthKit has no sleep data to use.
-    @discardableResult
-    func replaceSleepWithHealthData() async -> Bool {
-        guard HealthKitManager.shared.isAvailable else { return false }
-
-        let hours: Double
-        do {
-            guard let healthHours = try await HealthKitManager.shared.sleepHoursLastNight() else {
-                return false
-            }
-            hours = healthHours
-        } catch {
-            AppLogger.report(error, operation: "Replace sleep with Health data", logger: AppLogger.health)
-            return false
+    func correctTodaySleepFromHealth(dayKey: String) async throws {
+        guard dayKey == Date().dayKey else { throw DailyMetricCorrection.Failure.pastDay }
+        guard SharedStore.loadSettings().healthKitEnabled, HealthKitManager.shared.isAvailable,
+              let hours = try await HealthKitManager.shared.sleepHoursLastNight() else {
+            throw DailyMetricCorrection.Failure.noHealthSleep
         }
-
-        let log = todayLog()
-        log.sleepHours = hours
-        log.sleepSource = "healthkit"
-        saveContext(operation: "Replace sleep with Health data")
-
-        let settings = SharedStore.loadSettings()
-        await pushSnapshot(log: log, settings: settings)
-        await syncLiveActivity(log: log)
-        persistBackup()
-        return true
+        try await correctTodayMetric(.sleep(hours, source: .healthkit), dayKey: dayKey)
     }
 
     /// Quick Yes/No from a notification action — coarser than `logSleepHours`
     /// but still useful for a fast reply without opening the app.
-    func recordSleepSelfReport(met: Bool) async {
+    @discardableResult
+    func recordSleepSelfReport(met: Bool) async -> Bool {
         let log = todayLog()
-        if log.sleepSource != "healthkit" {
-            log.sleepHours = met ? AppConfig.sleepGoalHours : max(0, AppConfig.sleepGoalHours - 2)
-            log.sleepSource = "manual"
-            saveContext(operation: "Save sleep self-report")
+        guard log.canEstimateSleepFromSelfReport else { return true }
+        let previousHours = log.sleepHours
+        let previousSource = log.sleepSource
+        log.sleepHours = met ? AppConfig.sleepGoalHours : max(0, AppConfig.sleepGoalHours - 2)
+        log.sleepSource = "self-report"
+        guard saveContext(operation: "Save sleep self-report") else {
+            log.sleepHours = previousHours
+            log.sleepSource = previousSource
+            return false
         }
-
         let settings = SharedStore.loadSettings()
         let window = currentWindow(settings: settings)
         _ = await generateAndRecord(kind: .sleep, window: window, met: met, log: log, settings: settings)
@@ -590,6 +712,7 @@ final class DayCoordinator {
         await pushSnapshot(log: log, settings: settings)
         await syncLiveActivity(log: log)
         persistBackup()
+        return true
     }
 
     private func generateAndRecord(kind: CheckKind, window: CheckInWindow, met: Bool, log: DailyLog, settings: AppSettings, useOnDeviceModel: Bool = true) async -> NudgeMessage {
@@ -600,6 +723,7 @@ final class DayCoordinator {
         let goal = kind == .sleep ? AppConfig.sleepGoalHours : Double(log.waterGoalBottles)
 
         let context = NudgeContext(kind: kind, window: window, met: met, detail: detail, value: value, goal: goal, streak: streak(), intensity: settings.roastIntensity)
+        await refreshMetricCheckIns(log: log)
         let message = await RoastEngine.generate(context, useOnDeviceModel: useOnDeviceModel)
 
         log.checkIns.append(CheckInRecord(
@@ -642,6 +766,13 @@ final class DayCoordinator {
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.foodCorrectionMemories)
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.foodMemoryMigrationVersion)
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.activityDayKey)
+        AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableEnabled)
+        AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableBand)
+        AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableFrameSizes)
+        AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableWaterImport)
+        AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableSleepImport)
+        AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableWorkoutImport)
+        AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.dailyStepSource)
 
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
@@ -802,17 +933,22 @@ final class DayCoordinator {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
+    private func refreshMetricCheckIns(log: DailyLog) async {
+        guard log.dayKey == Date().dayKey else { return }
+        storeSnapshot(log: log)
+        await NotificationManager.refreshTodayCheckIns(settings: SharedStore.loadSettings())
+    }
+
+    func refreshDailySummary() async {
+        await pushSnapshot(log: todayLog(), settings: SharedStore.loadSettings())
+    }
+
     private func pushSnapshot(log: DailyLog, settings: AppSettings) async {
         guard log.dayKey == Date().dayKey else { return }
         storeSnapshot(log: log)
-        let steps: Int?
-        do {
-            steps = try await HealthKitManager.shared.stepsToday()
-        } catch {
-            AppLogger.report(error, operation: "Read steps for daily summary", logger: AppLogger.health)
-            steps = nil
-        }
-        guard log.dayKey == Date().dayKey else { return }
+        let source = DailyStepSource.selected
+        let steps = await stepsForDailySummary(source: source)
+        guard log.dayKey == Date().dayKey, source == DailyStepSource.selected else { return }
         let summaryInput = DailySummaryInput(
             sleepHours: log.sleepHours,
             waterBottlesLogged: log.waterBottlesLogged,
@@ -828,6 +964,24 @@ final class DayCoordinator {
             settings: settings,
             dailySummaryInput: summaryInput
         )
+    }
+
+    private func stepsForDailySummary(source: DailyStepSource) async -> Int? {
+        do {
+            switch source {
+            case .appleHealth:
+                return try await HealthKitManager.shared.stepsToday()
+            case .wearable:
+                let defaults = AppConfig.sharedDefaults
+                guard defaults.bool(forKey: AppConfig.DefaultsKey.wearableEnabled),
+                      let id = defaults.string(forKey: AppConfig.DefaultsKey.wearableBand),
+                      let band = UUID(uuidString: id) else { return nil }
+                return try Fit3History.loadSaved(for: band).steps(on: .now)
+            }
+        } catch {
+            AppLogger.report(error, operation: "Read \(source.label) steps for daily summary", logger: AppLogger.health)
+            return nil
+        }
     }
 
     private func nextCheckInLabel(settings: AppSettings) -> String {

@@ -10,9 +10,13 @@ Presence is optional. Its categories, minutes, dates, and notes persist in histo
 
 Your entries are not uploaded to the developer or sent to a remote AI service. Apple Foundation Models and the optional Gemma model process text on your device. Generated daily-report and insights commentary is not saved; sleep, water, and food feedback associated with logged entries may be saved in history.
 
+When you choose Take Photo in Log Food, Dr Jay requests camera access and uses an on-device model to suggest a description. Dr Jay holds the photo in memory during recognition. The photo is not saved to the app, Photos, or backups. The description you confirm is saved with your food log.
+
 ## Apple Health
 
 With your permission, Dr Jay reads sleep information and today's step count from Apple Health. It does not write to Apple Health. Sleep information used in your daily record can be stored locally and included in a JSON export. Step totals are displayed and used for the current daily report, but are not saved in Dr Jay's history or exports. Insights do not retain historical step counts.
+
+The optional Galaxy Fit3 connection reads heart rate and stored readings directly over Bluetooth. Dr Jay remembers your on/off preference and the selected band’s Bluetooth identifier so it can reconnect. Synced readings stay on this iPhone, with up to seven days of readings kept at each sync. A limited local copy of recent batches Dr Jay cannot decode lets the band continue sending supported readings. The wearable cache is excluded from backups. If you enable band workout import, synced workout summaries become exercise entries in your daily log and JSON backup. Turning import off stops adding entries. Previously imported workouts stay in your log. Summaries can include duration, distance, calories, and average heart rate. Dr Jay skips routes and individual samples when importing a workout. If you enable band water logging, every two glasses count as one bottle in today’s Dr Jay log. The resulting bottle total is part of your regular log and JSON backup. Turning the connection off disconnects Dr Jay. Reset App Data erases the local wearable history. Live heart-rate readings are held in memory.
 
 You can stop sleep syncing in Settings. To revoke Health permissions, use the Health app's access controls for Dr Jay. Turning off access does not delete previously saved sleep entries; use Reset App Data to erase them. Dr Jay is an accountability and wellbeing tool, not medical care, diagnosis, or treatment.
 
@@ -32,7 +36,7 @@ Hidden alcohol and cigarette logging is separate from the temporary conversation
 
 ## Downloads and external links
 
-If you choose Gemma, Dr Jay downloads the model from Hugging Face and its delivery providers. The request transmits ordinary connection information, such as your IP address and requested file, to those services. It does not include your health records or Brain Dump text. The downloaded model, temporary download files, and local model cache are stored separately from your entries and excluded from device backups where controlled by the app.
+If you choose to download Gemma E2B or E4B, Dr Jay gets the model from Hugging Face and its delivery providers. The request transmits ordinary connection information, such as your IP address and requested file, to those services. It does not include your health records or Brain Dump text. Downloaded models, temporary download files, and local model caches are stored separately from your entries and excluded from device backups where controlled by the app.
 
 Opening the public policy, source repository, or other external links connects to the relevant website under that site's privacy practices. No personal entries are attached to those links.
 

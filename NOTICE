@@ -4,10 +4,11 @@ Copyright 2026 Jeyanth Mandava
 This product includes LiteRT-LM software distributed under the Apache
 License, Version 2.0. Its license is preserved at Vendor/LiteRTLM/LICENSE.
 
-The optional Gemma 4 E2B model is provided by Google, in LiteRT-LM format
-by litert-community, under the Apache License, Version 2.0. The model is
-downloaded only at the user's request and is not included in this app binary.
-Model card: https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm
+Google provides the optional Gemma 4 E2B and E4B models under the Apache License,
+Version 2.0. Litert-community publishes the LiteRT-LM files. The app downloads
+these models at the user's request and ships without model weights.
+E2B model card: https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm
+E4B model card: https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm
 License: https://ai.google.dev/gemma/apache_2
 
 The app bundles this notice and the Apache License. LiteRT-LM's third-party

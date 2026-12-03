@@ -1,0 +1,196 @@
+import Foundation
+
+struct Fit3History: Codable, Equatable {
+    typealias Record = Fit3HealthRecords.Record
+
+    private(set) var records: [Record] = []
+    private(set) var lastSyncedAt: Date?
+
+    @discardableResult
+    mutating func merge(_ incoming: [Record], now: Date) -> Bool {
+        let cutoff = now.addingTimeInterval(-7 * 24 * 3600)
+        var unique: [Record.Key: Record] = [:]
+        for record in records + incoming where record.timestamp >= cutoff {
+            unique[record.key] = record
+        }
+        records = unique.values.sorted { ($0.timestamp, $0.key.kind.rawValue) < ($1.timestamp, $1.key.kind.rawValue) }
+        let hasRecentReadings = incoming.contains { $0.timestamp >= cutoff }
+        if hasRecentReadings { lastSyncedAt = now }
+        return hasRecentReadings
+    }
+
+    func steps(on date: Date, calendar: Calendar = .current) -> Int? {
+        let counts = records.compactMap { record -> Int? in
+            guard case .steps(let start, let count) = record, calendar.isDate(start, inSameDayAs: date) else { return nil }
+            return count
+        }
+        return counts.isEmpty ? nil : counts.reduce(0, +)
+    }
+
+    func sleepHours(at date: Date, calendar: Calendar = .current) -> Double? {
+        guard let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date),
+              let previousNoon = calendar.date(byAdding: .day, value: -1, to: noon) else { return nil }
+        let episodes = records.compactMap { record -> DateInterval? in
+            guard case .sleep(let interval) = record else { return nil }
+            return interval
+        }
+        let stages = records.compactMap { record -> (interval: DateInterval, asleep: Bool)? in
+            guard case .sleepStage(let interval, let asleep) = record else { return nil }
+            return (interval, asleep)
+        }
+        let intervals = episodes.flatMap { episode -> [DateInterval] in
+            var edge = episode.start
+            var asleep: [DateInterval] = []
+            for stage in stages where stage.interval.start < episode.end && stage.interval.end > episode.start {
+                let start = max(stage.interval.start, episode.start)
+                let end = min(stage.interval.end, episode.end)
+                guard start == edge else { return [episode] }
+                if stage.asleep { asleep.append(DateInterval(start: start, end: end)) }
+                edge = end
+            }
+            return edge == episode.end ? asleep : [episode]
+        }
+        return Fit3HealthRules.sleepHours(intervals, within: DateInterval(start: previousNoon, end: min(noon, date)))
+    }
+
+    func heartRate(on date: Date, calendar: Calendar = .current) -> Int? {
+        for record in records.reversed() {
+            if case .heartRate(let time, let bpm) = record, calendar.isDate(time, inSameDayAs: date) { return bpm }
+        }
+        return nil
+    }
+
+    func bloodOxygen(on date: Date, calendar: Calendar = .current) -> Int? {
+        for record in records.reversed() {
+            if case .bloodOxygen(let time, let percent) = record, calendar.isDate(time, inSameDayAs: date) { return percent }
+        }
+        return nil
+    }
+
+    func waterServings(on date: Date, calendar: Calendar = .current) -> Int {
+        records.reduce(into: 0) { total, record in
+            if case .water(let time, _, let servings) = record, calendar.isDate(time, inSameDayAs: date) {
+                total += servings
+            }
+        }
+    }
+
+    var workouts: [Fit3HealthRecords.Workout] {
+        records.compactMap { record in
+            guard case .workout(let workout) = record else { return nil }
+            return workout
+        }
+    }
+
+    private static var directory: URL {
+        URL.applicationSupportDirectory.appending(path: "Fit3", directoryHint: .isDirectory)
+    }
+
+    static func load(for band: UUID) throws -> Self {
+        var history = try loadSaved(for: band)
+        try history.recoverPending(for: band, now: .now)
+        return history
+    }
+
+    static func loadSaved(for band: UUID) throws -> Self {
+        let file = directory.appending(path: band.uuidString + ".json")
+        guard FileManager.default.fileExists(atPath: file.path) else { return Self() }
+        return try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
+    }
+
+    func save(for band: UUID) throws {
+        try Self.write(self, as: band.uuidString + ".json")
+    }
+
+    private struct PendingBatch: Codable {
+        let receivedAt: Date
+        let payload: Data
+    }
+
+    private mutating func recoverPending(for band: UUID, now: Date) throws {
+        let name = band.uuidString + ".pending.json"
+        let file = Self.directory.appending(path: name)
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        let batches = try JSONDecoder().decode([PendingBatch].self, from: Data(contentsOf: file))
+        let cutoff = now.addingTimeInterval(-7 * 24 * 3600)
+        var remaining: [PendingBatch] = []
+        var recovered: [Record] = []
+        for batch in batches where batch.receivedAt >= cutoff {
+            if let records = Fit3HealthRecords.decode(batch.payload, now: now) {
+                recovered.append(contentsOf: records)
+            } else {
+                remaining.append(batch)
+            }
+        }
+        if !recovered.isEmpty {
+            merge(recovered, now: now)
+            try save(for: band)
+        }
+        if remaining.count != batches.count {
+            try Self.write(remaining, as: name)
+        }
+    }
+
+    static func retainUndecoded(_ payload: Data, for band: UUID, now: Date = .now) throws {
+        let name = band.uuidString + ".pending.json"
+        let file = directory.appending(path: name)
+        var batches: [PendingBatch] = []
+        if FileManager.default.fileExists(atPath: file.path) {
+            batches = try JSONDecoder().decode([PendingBatch].self, from: Data(contentsOf: file))
+        }
+        let cutoff = now.addingTimeInterval(-7 * 24 * 3600)
+        batches.removeAll { $0.receivedAt < cutoff || $0.payload == payload }
+        batches.append(PendingBatch(receivedAt: now, payload: payload))
+        var bytes = batches.reduce(0) { $0 + $1.payload.count }
+        while bytes > 4 * 1024 * 1024 || batches.count > 32 {
+            bytes -= batches.removeFirst().payload.count
+        }
+        try write(batches, as: name)
+    }
+
+    private static func write(_ value: some Encodable, as name: String) throws {
+        let folder = Self.directory
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var excludedFolder = folder
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try excludedFolder.setResourceValues(values)
+        let file = folder.appending(path: name)
+        try JSONEncoder().encode(value).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    static func erase() throws {
+        if FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.removeItem(at: directory)
+        }
+    }
+}
+
+private extension Fit3HealthRecords.Record {
+    struct Key: Hashable {
+        enum Kind: Int { case steps, sleep, stage, heartRate, stress, oxygen, water, workout }
+        let kind: Kind
+        let time: Date
+        var id: Data? = nil
+        var workoutID: UUID? = nil
+    }
+
+    var key: Key {
+        switch self {
+        case .steps(let start, _): Key(kind: .steps, time: start)
+        case .sleep(let interval): Key(kind: .sleep, time: interval.start)
+        case .sleepStage(let interval, _): Key(kind: .stage, time: interval.start)
+        case .heartRate(let time, _): Key(kind: .heartRate, time: time)
+        case .water(_, let id, _): Key(kind: .water, time: .distantPast, id: id)
+        case .stress(let time, _): Key(kind: .stress, time: time)
+        case .bloodOxygen(let time, _): Key(kind: .oxygen, time: time)
+        case .workout(let workout): Key(kind: .workout, time: .distantPast, workoutID: workout.id)
+        }
+    }
+
+    var timestamp: Date {
+        if case .water(let time, _, _) = self { return time }
+        if case .workout(let workout) = self { return workout.end }
+        return key.time
+    }
+}

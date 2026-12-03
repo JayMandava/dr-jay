@@ -46,6 +46,7 @@ struct RoastieApp: App {
             }
             .modelContainer(PersistenceController.modelContainer)
             .preferredColorScheme(appearance.colorScheme)
+            .task { BrainDumpModelManager.shared.refreshStatus() }
             .onChange(of: theme) {
                 WidgetCenter.shared.reloadAllTimelines()
             }

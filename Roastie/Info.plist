@@ -26,10 +26,14 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Dr Jay uses Bluetooth only when you choose to connect to your Galaxy Fit3 for health readings.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a meal photo so Dr Jay can suggest a food description on your device.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Dr Jay reads sleep and steps for your daily report.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>After you enable Surroundings Awareness and tap Check Weather, Dr Jay uses your approximate area to request weather from Open-Meteo and to suggest regional food ideas on your device. No health logs are shared.</string>
-	<key>NSHealthShareUsageDescription</key>
-	<string>Dr Jay reads your sleep and today's step count from Health for your private daily report.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
@@ -43,6 +47,7 @@
 	<array>
 		<string>processing</string>
 		<string>fetch</string>
+		<string>bluetooth-central</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

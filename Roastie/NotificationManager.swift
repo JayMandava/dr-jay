@@ -88,18 +88,53 @@ enum NotificationManager {
         }
     }
 
+    @MainActor
+    static func refreshTodayCheckIns(settings: AppSettings) async {
+        await scheduleCheckIns(settings: settings, days: 1)
+    }
+
+    @MainActor
     private static func rebuild(settings: AppSettings, dailySummaryInput: DailySummaryInput?) async {
-        let center = UNUserNotificationCenter.current()
-        center.removeAllPendingNotificationRequests()
+        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        await scheduleCheckIns(settings: SharedStore.loadSettings(), days: 7)
+        await scheduleDailySummaries(input: dailySummaryInput, settings: settings)
+        await scheduleBackupReminder()
+    }
+
+    @MainActor
+    private static func scheduleCheckIns(settings: AppSettings, days: Int) async {
         let now = Date()
+        let requests = checkInRequests(settings: settings, days: days, now: now, snapshot: SharedStore.loadSnapshot())
+        let center = UNUserNotificationCenter.current()
+        // Submit the whole snapshot before suspending, so a newer log can
+        // replace these IDs without an older rebuild re-adding stale content.
+        await withCheckedContinuation { continuation in
+            let submissions = DispatchGroup()
+            for request in requests {
+                submissions.enter()
+                center.add(request) { [identifier = request.identifier] error in
+                    if let error {
+                        AppLogger.report(error, operation: "Schedule check-in \(identifier)", logger: AppLogger.notifications)
+                    }
+                    submissions.leave()
+                }
+            }
+            submissions.notify(queue: .main) { continuation.resume() }
+        }
+    }
+
+    static func checkInRequests(
+        settings: AppSettings, days: Int, now: Date, snapshot: TodaySnapshot?
+    ) -> [UNNotificationRequest] {
         let calendar = Calendar.current
-        let snapshot = SharedStore.loadSnapshot().flatMap {
+        let today = snapshot.flatMap {
             $0.dayKey == now.dayKey ? $0 : nil
         }
+        var requests: [UNNotificationRequest] = []
 
         // 42 check-ins + 7 reports + 1 expiry reminder stay below iOS's
         // 64-request limit. Never repeat today's verdict on a future day.
-        for dayOffset in 0..<7 {
+        for dayOffset in 0..<days {
             guard let day = calendar.date(byAdding: .day, value: dayOffset, to: now) else { continue }
             for window in CheckInWindow.allCases {
                 var components = calendar.dateComponents([.year, .month, .day], from: day)
@@ -107,24 +142,20 @@ enum NotificationManager {
                 components.minute = 0
                 guard let fireDate = calendar.date(from: components), fireDate > now else { continue }
                 for kind in [CheckKind.sleep, .water] {
-                    await schedule(
+                    requests.append(checkInRequest(
                         kind: kind,
                         window: window,
                         components: components,
                         dayKey: day.dayKey,
                         category: kind == .sleep ? AppConfig.NotificationCategory.sleepCheck : AppConfig.NotificationCategory.waterCheck,
                         settings: settings,
-                        snapshot: dayOffset == 0 ? snapshot : nil
-                    )
+                        snapshot: dayOffset == 0 ? today : nil
+                    ))
                 }
             }
         }
 
-        await scheduleDailySummaries(
-            input: dailySummaryInput,
-            settings: settings
-        )
-        await scheduleBackupReminder()
+        return requests
     }
 
     /// A personalized report is scheduled for today when it has not passed.
@@ -207,7 +238,7 @@ enum NotificationManager {
         }
     }
 
-    private static func schedule(
+    private static func checkInRequest(
         kind: CheckKind,
         window: CheckInWindow,
         components: DateComponents,
@@ -215,7 +246,7 @@ enum NotificationManager {
         category: String,
         settings: AppSettings,
         snapshot: TodaySnapshot?
-    ) async {
+    ) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.title = "\(window.label) check — \(kind == .sleep ? "Sleep" : "Water")"
         content.body = statusBody(kind: kind, window: window, settings: settings, snapshot: snapshot)
@@ -230,16 +261,7 @@ enum NotificationManager {
         let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
 
         let identifier = "\(kind.rawValue).\(window.rawValue).\(dayKey)"
-        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
-        do {
-            try await UNUserNotificationCenter.current().add(request)
-        } catch {
-            AppLogger.report(
-                error,
-                operation: "Schedule \(window.rawValue) \(kind.rawValue) notification",
-                logger: AppLogger.notifications
-            )
-        }
+        return UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
     }
 
     static func statusBody(kind: CheckKind, window: CheckInWindow, settings: AppSettings, snapshot: TodaySnapshot?) -> String {

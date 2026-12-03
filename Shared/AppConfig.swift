@@ -34,6 +34,13 @@ enum AppConfig {
     }
 
     enum DefaultsKey {
+        static let wearableEnabled = "fit3.wearable.enabled"
+        static let wearableBand = "fit3.wearable.band"
+        static let wearableFrameSizes = "fit3.wearable.frameSizes"
+        static let wearableWaterImport = "fit3.wearable.waterImport"
+        static let wearableSleepImport = "fit3.wearable.sleepImport"
+        static let wearableWorkoutImport = "fit3.wearable.workoutImport"
+        static let dailyStepSource = "daily.stepSource"
         static let snapshot = "today.snapshot"
         static let settings = "app.settings"
         static let appearance = "app.appearance"
@@ -44,7 +51,20 @@ enum AppConfig {
         static let installDate = "app.installDate"
         static let brainDumpModelProvider = "brainDump.modelProvider"
         static let brainDumpModelVerification = "brainDump.modelVerification"
+        static let foodPhotoMetal = "food.photo.metal"
         static let pendingDailyReportPresentation = "notification.pendingDailyReportPresentation"
+    }
+
+    static var importsWearableSleep: Bool {
+        let defaults = sharedDefaults
+        return defaults.bool(forKey: DefaultsKey.wearableEnabled)
+            && defaults.bool(forKey: DefaultsKey.wearableSleepImport)
+    }
+
+    static var importsWearableWorkouts: Bool {
+        let defaults = sharedDefaults
+        return defaults.bool(forKey: DefaultsKey.wearableEnabled)
+            && defaults.bool(forKey: DefaultsKey.wearableWorkoutImport)
     }
 
     static let dailyRefreshTaskID = "dev.jeyanth.roastie.dailyrefresh"
@@ -112,6 +132,22 @@ enum AppConfig {
         }
 
         return developmentExpiry(in: profile)
+    }
+}
+
+enum DailyStepSource: String, CaseIterable {
+    case appleHealth, wearable
+
+    static var selected: Self {
+        AppConfig.sharedDefaults.string(forKey: AppConfig.DefaultsKey.dailyStepSource)
+            .flatMap(Self.init(rawValue:)) ?? .appleHealth
+    }
+
+    var label: String {
+        switch self {
+        case .appleHealth: "Apple Health"
+        case .wearable: "Wearable"
+        }
     }
 }
 

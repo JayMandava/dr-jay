@@ -124,6 +124,29 @@ final class SiriLoggingTests: XCTestCase {
     }
 
     @MainActor
+    func testGoalConfirmationPreservesManuallyLoggedDuration() throws {
+        let log = makeLog()
+        log.sleepHours = 7.25
+        log.sleepSource = "manual"
+        let receipt = try SiriLogging.perform(.confirmSleep(met: false), log: log, onboardingComplete: true) {
+            XCTFail("Confirming sleep should not replace a logged duration")
+            return false
+        }
+        XCTAssertFalse(receipt.changed)
+        XCTAssertEqual(log.sleepHours, 7.25)
+        XCTAssertTrue(log.checkIns.isEmpty)
+    }
+
+    @MainActor
+    func testGoalConfirmationCanReviseAnEstimate() throws {
+        let log = makeLog()
+        _ = try SiriLogging.perform(.confirmSleep(met: true), log: log, onboardingComplete: true, save: { true })
+        _ = try SiriLogging.perform(.confirmSleep(met: false), log: log, onboardingComplete: true, save: { true })
+        XCTAssertEqual(log.sleepHours, AppConfig.sleepGoalHours - 2)
+        XCTAssertEqual(log.sleepSource, "self-report")
+    }
+
+    @MainActor
     func testGoalConfirmationSaveFailureRollsBack() {
         let log = makeLog()
         XCTAssertThrowsError(try SiriLogging.perform(.confirmSleep(met: true), log: log,

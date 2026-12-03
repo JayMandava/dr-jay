@@ -6,10 +6,13 @@ struct SettingsView: View {
     @Binding var settings: AppSettings
     @Binding var appearance: AppAppearance
     @Binding var theme: AppTheme
+    @Binding var stepSource: DailyStepSource
+    let fit3Monitor: Fit3BluetoothMonitor
     @Environment(\.dismiss) private var dismiss
     @State private var healthKitError: String?
     @State private var showResetConfirmation = false
     @State private var isResetting = false
+    @State private var resetError: String?
     @State private var showImporter = false
     @State private var showShareSheet = false
     @State private var backupError: String?
@@ -18,6 +21,8 @@ struct SettingsView: View {
     @State private var brainDumpModels = BrainDumpModelManager.shared
     @State private var isStepAccessConfigured: Bool?
     @State private var isRequestingStepAccess = false
+
+    @AppStorage(AppConfig.DefaultsKey.foodPhotoMetal, store: AppConfig.sharedDefaults) private var foodPhotoMetal = false
 
     var body: some View {
         NavigationStack {
@@ -50,12 +55,26 @@ struct SettingsView: View {
                     Stepper("Bottle size: \(settings.bottleSizeMl) ml", value: $settings.bottleSizeMl, in: 250...1500, step: 250)
                 }
 
+                Section("Daily history") {
+                    NavigationLink("Edit today’s water or sleep") {
+                        HistoryView(expandToday: true)
+                    }
+                }
+
                 Section {
                     Toggle("Surroundings Awareness", isOn: $settings.surroundingsAwarenessEnabled)
                 } header: {
                     Text("Surroundings")
                 } footer: {
                     SettingsFootnote("Off by default. Check Weather on Today shares your approximate location and IP address with Open-Meteo. No health logs are sent. The same area also picks food examples on your device. Details in Privacy Policy below.")
+                }
+
+                Section("Wearable") {
+                    NavigationLink {
+                        Fit3SettingsView(monitor: fit3Monitor, stepSource: $stepSource, onSelectAppleHealth: requestStepAccess)
+                    } label: {
+                        Label("Galaxy Fit3", systemImage: "applewatch")
+                    }
                 }
 
                 Section("Apple Health") {
@@ -159,44 +178,25 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    if brainDumpModels.isReady {
-                        Picker(
-                            "On-device model",
-                            selection: Binding(
-                                get: { brainDumpModels.selectedProvider },
-                                set: { brainDumpModels.select($0) }
-                            )
-                        ) {
-                            ForEach(BrainDumpModelProvider.allCases) { provider in
-                                Text(provider.label).tag(provider)
-                            }
+                    Picker(
+                        "On-device model",
+                        selection: Binding(
+                            get: { brainDumpModels.selectedProvider },
+                            set: { brainDumpModels.select($0) }
+                        )
+                    ) {
+                        ForEach(brainDumpModels.availableProviders) { provider in
+                            Text(provider.label).tag(provider)
                         }
-                    } else {
-                        LabeledContent("On-device model", value: BrainDumpModelProvider.apple.label)
                     }
-
-                    brainDumpModelStatus
-
-                    switch brainDumpModels.state {
-                    case .notDownloaded, .failed:
-                        Button {
-                            brainDumpModels.download()
-                        } label: {
-                            Label("Download Gemma 4 E2B", systemImage: "arrow.down.circle")
-                        }
-                    case .ready:
-                        Button(role: .destructive) {
-                            Task { await brainDumpModels.deleteModel() }
-                        } label: {
-                            Label("Delete Gemma Model", systemImage: "trash")
-                        }
-                    case .downloading, .verifying:
-                        EmptyView()
+                    ForEach(brainDumpModels.downloads, id: \.artifact) { download in
+                        brainDumpModelStatus(download)
                     }
+                    Toggle("Use Metal for Gemma photos", isOn: $foodPhotoMetal)
                 } header: {
-                    Text("Extended Commentary")
+                    Text("On-device Models")
                 } footer: {
-                    SettingsFootnote("Used by Brain Dump, Daily Report, and Insights. Apple Intelligence remains the default. Gemma is an optional 2.59 GB download, runs entirely on device, and is excluded from backups. Conversations and generated commentary are never saved.")
+                    SettingsFootnote("Used for photo recognition, Brain Dump, Daily Report, and Insights. Metal is experimental and uses the same Gemma download. Photos fall back to CPU if Metal is unavailable.")
                 }
 
                 Section {
@@ -318,6 +318,7 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(isResetting)
+                    if let resetError { Text(resetError).foregroundStyle(.red) }
                 } footer: {
                     SettingsFootnote("Erases all logged history, including exercise and Presence notes, learned food corrections, streaks, and settings, and starts onboarding over. This can't be undone.")
                 }
@@ -332,8 +333,17 @@ struct SettingsView: View {
             ) {
                 Button("Reset Everything", role: .destructive) {
                     isResetting = true
+                    resetError = nil
                     Task {
-                        await brainDumpModels.deleteModel()
+                        do {
+                            try fit3Monitor.eraseHistory()
+                        } catch {
+                            AppLogger.report(error, operation: "Erase Fit3 history during reset", logger: AppLogger.persistence)
+                            resetError = "Dr Jay couldn’t erase wearable readings. Please try again."
+                            isResetting = false
+                            return
+                        }
+                        await brainDumpModels.deleteAllModels()
                         await DayCoordinator.shared.resetAllData()
                         settings = AppSettings()
                         appearance = .system
@@ -395,8 +405,12 @@ struct SettingsView: View {
         Task {
             defer { isRequestingStepAccess = false }
             do {
-                try await HealthKitManager.shared.requestStepAuthorization()
+                if try await !HealthKitManager.shared.isStepAccessConfigured() {
+                    try await HealthKitManager.shared.requestStepAuthorization()
+                }
                 healthKitError = nil
+                NotificationCenter.default.post(name: .healthStepCountDidChange, object: nil)
+                await DayCoordinator.shared.refreshDailySummary()
             } catch {
                 AppLogger.report(error, operation: "Request step access", logger: AppLogger.health)
                 healthKitError = error.localizedDescription
@@ -419,31 +433,42 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
-    private var brainDumpModelStatus: some View {
-        switch brainDumpModels.state {
-        case .notDownloaded:
-            Label("Gemma not downloaded", systemImage: "externaldrive")
-                .foregroundStyle(.secondary)
+    private func brainDumpModelStatus(_ download: BrainDumpModelDownload) -> some View {
+        switch download.state {
+        case .notDownloaded, .failed:
+            if case .failed(let message) = download.state {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(DrJayTheme.roast)
+            }
+            Button {
+                download.download()
+            } label: {
+                Label {
+                    Text("Download \(download.artifact.label) · \(download.artifact.downloadSize)")
+                } icon: {
+                    Image(systemName: "arrow.down.circle")
+                }
+            }
+            .disabled(brainDumpModels.hasDownloadInProgress)
         case .downloading:
             VStack(alignment: .leading, spacing: 6) {
-                ProgressView(value: brainDumpModels.downloadProgress)
-                Text("Downloading \(brainDumpModels.downloadProgress.formatted(.percent.precision(.fractionLength(0))))")
+                ProgressView(value: download.downloadProgress)
+                Text("Downloading \(download.artifact.label) \(download.downloadProgress.formatted(.percent.precision(.fractionLength(0))))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         case .verifying:
             HStack(spacing: 8) {
                 ProgressView()
-                Text("Checking integrity and starting LiteRT…")
+                Text("Verifying \(download.artifact.label)…")
             }
             .foregroundStyle(.secondary)
         case .ready:
-            Label("Gemma verified and ready", systemImage: "checkmark.seal.fill")
-                .foregroundStyle(.green)
-        case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .font(.caption)
-                .foregroundStyle(DrJayTheme.roast)
+            LabeledContent(download.artifact.label, value: "Ready")
+            Button("Delete \(download.artifact.label)", systemImage: "trash", role: .destructive) {
+                Task { await brainDumpModels.deleteModel(download) }
+            }
         }
     }
 
