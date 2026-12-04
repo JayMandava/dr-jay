@@ -92,20 +92,25 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
             // HealthKit, persistence, and scheduling refresh path.
             completionHandler()
 
-        case AppConfig.NotificationAction.sleepYes, AppConfig.NotificationAction.sleepNo:
+        case AppConfig.NotificationAction.sleepYes, AppConfig.NotificationAction.sleepNo, AppConfig.NotificationAction.waterLog:
+            let kind: CheckKind = actionIdentifier == AppConfig.NotificationAction.waterLog ? .water : .sleep
+            let dayKey = NotificationManager.checkInDayKey(content: content, identifier: notificationIdentifier, kind: kind)
             Task { @MainActor in
-                let met = actionIdentifier == AppConfig.NotificationAction.sleepYes
-                if await DayCoordinator.shared.recordSleepSelfReport(met: met) {
-                    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notificationIdentifier])
+                defer { completionHandler() }
+                let center = UNUserNotificationCenter.current()
+                guard let dayKey, dayKey == Date.now.dayKey else {
+                    center.removeDeliveredNotifications(withIdentifiers: [notificationIdentifier])
+                    return
                 }
-                completionHandler()
-            }
-        case AppConfig.NotificationAction.waterLog:
-            Task { @MainActor in
-                if await DayCoordinator.shared.logWaterBottle() {
-                    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notificationIdentifier])
+                let saved: Bool
+                switch kind {
+                case .sleep:
+                    let met = actionIdentifier == AppConfig.NotificationAction.sleepYes
+                    saved = await DayCoordinator.shared.recordSleepSelfReport(met: met, dayKey: dayKey, useOnDeviceModel: false)
+                case .water:
+                    saved = await DayCoordinator.shared.logWaterBottle(useOnDeviceModel: false, dayKey: dayKey)
                 }
-                completionHandler()
+                if saved { center.removeDeliveredNotifications(withIdentifiers: [notificationIdentifier]) }
             }
         default:
             completionHandler()

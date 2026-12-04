@@ -154,6 +154,32 @@ final class DailySummaryCalculatorTests: XCTestCase {
         XCTAssertEqual(result.weightBreakdown.first { $0.metric == .food }?.configuredWeight, 0.45)
     }
 
+    func testHighestWeightedShortfallDeterminesTheFocus() {
+        let day = input(sleep: 7, water: 3, goal: 4, food: 80, steps: 0, exerciseMinutes: 30, exerciseEntries: 1)
+
+        XCTAssertEqual(DailySummaryCalculator.calculate(day, profile: .balanced).focus, .water)
+        let movement = DailySummaryCalculator.calculate(day, profile: .movementFocus)
+        XCTAssertEqual(movement.focus, .steps)
+        XCTAssertEqual(movement.roastTarget, .stepsUnderGoal)
+    }
+
+    func testUnavailableStepsGetAConnectionCheckWithoutARoast() {
+        let day = input(sleep: 7, water: 4, goal: 4, food: 100, steps: nil, exerciseMinutes: 30, exerciseEntries: 1)
+        let report = DailySummaryCalculator.calculate(day, profile: .movementFocus)
+
+        XCTAssertEqual(report.focus, .stepsUnavailable)
+        XCTAssertNil(report.roastTarget)
+        XCTAssertTrue(report.focus.action.contains("synced"))
+    }
+
+    func testExerciseCanBeTheReportFocus() {
+        let day = input(sleep: 7, water: 4, goal: 4, food: 100, steps: 8_000, exerciseMinutes: 10, exerciseEntries: 1)
+        let report = DailySummaryCalculator.calculate(day)
+
+        XCTAssertEqual(report.focus, .exercise)
+        XCTAssertEqual(report.roastTarget, .exerciseUnderGoal)
+    }
+
     func testFoodRoastOptOutUsesMetricNeutralFallback() {
         let result = DailySummaryCalculator.calculate(
             input(sleep: 7, water: 4, goal: 4, food: 20, steps: 8_000),

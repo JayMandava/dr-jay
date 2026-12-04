@@ -13,7 +13,6 @@ enum InsightDirection: Equatable, Sendable {
     case steady
     case slipping
     case buildingBaseline
-    case context
 
     var label: String {
         switch self {
@@ -21,7 +20,6 @@ enum InsightDirection: Equatable, Sendable {
         case .steady: "Steady"
         case .slipping: "Slipping"
         case .buildingBaseline: "Building baseline"
-        case .context: "Activity"
         }
     }
 
@@ -31,7 +29,6 @@ enum InsightDirection: Equatable, Sendable {
         case .steady: "equal"
         case .slipping: "arrow.down.right"
         case .buildingBaseline: "clock"
-        case .context: "figure.run"
         }
     }
 }
@@ -43,6 +40,7 @@ struct InsightMetric: Identifiable, Equatable, Sendable {
     let detail: String
     let score: Double?
     let direction: InsightDirection
+    var hasPriorityCoverage = true
 }
 
 struct LongitudinalInsightReport: Equatable, Sendable {
@@ -55,6 +53,7 @@ struct LongitudinalInsightReport: Equatable, Sendable {
     let sugaryItemTotal: Int
     let exposureDays: Int
     let association: String?
+    let primaryMetricID: String?
     let primaryFocus: String
     let recommendedAction: String
 
@@ -98,7 +97,8 @@ enum LongitudinalInsightsCalculator {
         referenceDate: Date = .now,
         calendar: Calendar = .current,
         stepsByDay: [Date: Int] = [:],
-        stepGoal: Int = AppConfig.defaultStepGoal
+        stepGoal: Int = AppConfig.defaultStepGoal,
+        movementGoalMinutes: Int = AppConfig.defaultMovementGoalMinutes
     ) -> LongitudinalInsightReport {
         let today = calendar.startOfDay(for: referenceDate)
         let currentStart = calendar.date(
@@ -136,10 +136,18 @@ enum LongitudinalInsightsCalculator {
             previous: previousTracked,
             hasComparison: hasComparison
         )
-        let exerciseMetric = exerciseMetric(current: currentTracked)
+        let activityStart = previousEnd
+        let earlierActivityStart = calendar.date(byAdding: .day, value: -period.rawValue, to: activityStart) ?? activityStart
+        let activityDays = days.filter(\.hasTrackedData)
+        let exerciseMetric = exerciseMetric(
+            current: activityDays.filter { (activityStart..<today).contains($0.date) },
+            previous: activityDays.filter { (earlierActivityStart..<activityStart).contains($0.date) },
+            goalMinutes: movementGoalMinutes,
+            period: period
+        )
         let stepsMetric = stepsMetric(stepsByDay, goal: stepGoal, period: period, today: today, calendar: calendar)
         let metrics = [sleepMetric, waterMetric, foodMetric, stepsMetric, exerciseMetric]
-        let focus = primaryFocus(metrics: metrics.filter { $0.id != "exercise" })
+        let focus = primaryFocus(metrics: metrics)
         let exposures = currentTracked.compactMap(\.exposure)
 
         return LongitudinalInsightReport(
@@ -152,6 +160,7 @@ enum LongitudinalInsightsCalculator {
             sugaryItemTotal: exposures.reduce(0) { $0 + $1.sugary },
             exposureDays: exposures.count,
             association: caffeineSleepAssociation(days: current, calendar: calendar),
+            primaryMetricID: focus.id,
             primaryFocus: focus.name,
             recommendedAction: focus.action
         )
@@ -275,54 +284,53 @@ enum LongitudinalInsightsCalculator {
             detail: "\(met) goals met · \(current.count) of \(period.rawValue) days with readings",
             score: score,
             direction: direction(current: score, previous: priorScore,
-                                 enabled: current.count >= minimumTrendDays && previous.count >= minimumTrendDays)
+                                 enabled: current.count >= minimumTrendDays && previous.count >= minimumTrendDays),
+            hasPriorityCoverage: current.count >= minimumTrendDays
         )
     }
 
-    private static func exerciseMetric(current: [Day]) -> InsightMetric {
-        let entries = current.flatMap(\.exerciseEntries)
-        guard !entries.isEmpty else {
-            return InsightMetric(
-                id: "exercise",
-                title: "Exercise",
-                value: "—",
-                detail: "No exercise logged in this window",
-                score: nil,
-                direction: .context
-            )
+    private static func exerciseMetric(
+        current: [Day], previous: [Day], goalMinutes: Int, period: InsightsPeriod
+    ) -> InsightMetric {
+        let goal = max(1, goalMinutes)
+        let minutes = current.map { ExerciseAnalyzer.summary(entries: $0.exerciseEntries).totalMinutes }
+        guard !minutes.isEmpty else {
+            return unavailableMetric(id: "exercise", title: "Exercise", detail: "No completed days tracked in this window")
         }
-
-        let summary = ExerciseAnalyzer.summary(entries: entries)
-        let leadingCategory = Dictionary(grouping: entries, by: \.category)
-            .max { $0.value.count < $1.value.count }?.key.label
-        let duration = summary.scoredMinutes.map { "\($0) min logged" } ?? "Duration unavailable"
-        let category = leadingCategory.map { " · Most logged: \($0)" } ?? ""
+        let score = average(minutes.map { ExerciseAnalyzer.score(minutes: $0, goalMinutes: goal) ?? 0 })
+        let priorScore = average(previous.map {
+            ExerciseAnalyzer.score(minutes: ExerciseAnalyzer.summary(entries: $0.exerciseEntries).totalMinutes,
+                                   goalMinutes: goal) ?? 0
+        })
+        let met = minutes.filter { $0 >= goal }.count
         return InsightMetric(
-            id: "exercise",
-            title: "Exercise",
-            value: "\(summary.entryCount)",
-            detail: duration + category,
-            score: nil,
-            direction: .context
+            id: "exercise", title: "Exercise", value: "\(Int(score.rounded()))%",
+            detail: "\(met) goals met · \(minutes.count) of \(period.rawValue) days tracked",
+            score: score,
+            direction: direction(current: score, previous: priorScore,
+                                 enabled: minutes.count >= minimumTrendDays && previous.count >= minimumTrendDays),
+            hasPriorityCoverage: minutes.count >= minimumTrendDays
         )
     }
 
-    private static func primaryFocus(metrics: [InsightMetric]) -> (name: String, action: String) {
-        guard let weakest = metrics.compactMap({ metric in
+    private static func primaryFocus(metrics: [InsightMetric]) -> (id: String?, name: String, action: String) {
+        guard let weakest = metrics.filter(\.hasPriorityCoverage).compactMap({ metric in
             metric.score.map { (metric, $0) }
         }).min(by: { $0.1 < $1.1 })?.0 else {
-            return ("Build a usable baseline", "Log sleep and food consistently for the next 7 days.")
+            return (nil, "Build a usable baseline", "Log sleep and food consistently for the next 7 days.")
         }
 
         switch weakest.id {
         case "sleep":
-            return ("Sleep consistency", "Protect a consistent 6–9 hour sleep window.")
+            return ("sleep", "Sleep consistency", "Protect a consistent 6–9 hour sleep window.")
         case "water":
-            return ("Water completion", "Close the daily bottle goal before the night check-in.")
+            return ("water", "Water completion", "Close the daily bottle goal before the night check-in.")
         case "steps":
-            return ("Step goal", "Plan time for a walk to make progress toward your step goal.")
+            return ("steps", "Step goal", "Plan time for a walk to make progress toward your step goal.")
+        case "exercise":
+            return ("exercise", "Exercise goal", DailyReportFocus.exercise.action)
         default:
-            return ("Food quality", "Improve the next meal instead of trying to rescue the entire week.")
+            return ("food", "Food quality", "Improve the next meal instead of trying to rescue the entire week.")
         }
     }
 

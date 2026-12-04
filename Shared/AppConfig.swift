@@ -26,6 +26,7 @@ enum AppConfig {
     enum UserInfoKey {
         static let kind = "kind"
         static let window = "window"
+        static let dayKey = "dayKey"
         static let destination = "destination"
     }
 

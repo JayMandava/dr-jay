@@ -6,6 +6,7 @@ struct InsightsView: View {
     let intensity: RoastIntensity
     let foodRoastsEnabled: Bool
     let stepGoal: Int
+    let movementGoalMinutes: Int
     @AppStorage(AppConfig.DefaultsKey.dailyStepSource, store: AppConfig.sharedDefaults) private var stepSource = DailyStepSource.appleHealth
 
     @State private var period: InsightsPeriod = .sevenDays
@@ -15,7 +16,8 @@ struct InsightsView: View {
     @State private var stepCounts: [Date: Int]?
 
     private var report: LongitudinalInsightReport {
-        LongitudinalInsightsCalculator.calculate(logs: logs, period: period, stepsByDay: stepCounts ?? [:], stepGoal: stepGoal)
+        LongitudinalInsightsCalculator.calculate(logs: logs, period: period, stepsByDay: stepCounts ?? [:],
+                                                 stepGoal: stepGoal, movementGoalMinutes: movementGoalMinutes)
     }
 
     private var presenceEntries: [PresenceEntry] {
@@ -197,7 +199,7 @@ struct InsightsView: View {
         switch metric.direction {
         case .improving: DrJayTheme.primary
         case .slipping: DrJayTheme.roast
-        case .steady, .buildingBaseline, .context: DrJayTheme.muted
+        case .steady, .buildingBaseline: DrJayTheme.muted
         }
     }
 

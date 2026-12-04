@@ -12,11 +12,15 @@ enum RoastTarget: String, Sendable {
     case sleepMet
     case waterIncomplete
     case waterMet
+    case stepsUnderGoal
+    case exerciseUnderGoal
     case foodBad
     case foodUgly
     case foodGood
     case sleepConsistency
     case waterConsistency
+    case stepsConsistency
+    case exerciseConsistency
     case foodQuality
     case trendImproving
     case trendSteady
@@ -36,11 +40,15 @@ enum RoastTarget: String, Sendable {
         case .sleepMet: "The verified sleep duration was within range; roast only the rarity of competence."
         case .waterIncomplete: "The verified full-day water goal was incomplete."
         case .waterMet: "The verified full-day water goal was completed; roast only the rarity of competence."
+        case .stepsUnderGoal: "Recorded steps fell short of the configured step goal. Keep the joke about walking or steps."
+        case .exerciseUnderGoal: "Logged exercise minutes fell short of the configured goal. Keep the joke about exercise."
         case .foodBad: "The deterministic food status is Bad."
         case .foodUgly: "The deterministic food status is Ugly."
         case .foodGood: "The deterministic food status is Good; roast only complacency."
         case .sleepConsistency: "The verified longitudinal priority is sleep consistency."
         case .waterConsistency: "The verified longitudinal priority is water completion."
+        case .stepsConsistency: "Step-goal adherence is the verified priority across recorded days."
+        case .exerciseConsistency: "Exercise-goal adherence is the verified priority across logged days."
         case .foodQuality: "The verified longitudinal priority is food quality."
         case .trendImproving: "The verified longitudinal direction is improving; roast complacency."
         case .trendSteady: "The verified longitudinal direction is steady; roast stagnation."
@@ -53,9 +61,22 @@ enum RoastTarget: String, Sendable {
         switch self {
         case .sleepUnder, .sleepOver, .sleepMet, .sleepConsistency: .sleep
         case .waterIncomplete, .waterMet, .waterConsistency: .water
+        case .stepsUnderGoal, .stepsConsistency: .steps
+        case .exerciseUnderGoal, .exerciseConsistency: .exercise
         case .foodBad, .foodUgly, .foodGood, .foodQuality: .food
         case .presenceSolo, .presenceTogether, .missingData, .allGood, .overallBad, .overallUgly,
              .trendImproving, .trendSteady, .trendSlipping, .baselineThin: nil
+        }
+    }
+
+    fileprivate var contradictoryWords: Set<String> {
+        switch self {
+        case .sleepUnder: ["overslept", "oversleeping", "completed", "achieved", "met"]
+        case .sleepOver: ["underslept", "undersleeping", "completed", "achieved", "met"]
+        case .waterIncomplete, .stepsUnderGoal, .exerciseUnderGoal:
+            ["completed", "finished", "achieved", "reached", "met", "fulfilled", "hit", "cleared"]
+        case .sleepMet, .waterMet, .allGood: ["failed", "missed", "unmet", "shortfall"]
+        default: []
         }
     }
 }
@@ -95,22 +116,23 @@ enum RoastStyleContract {
         let value = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty,
               value.count <= 220,
-              !value.contains("\n"),
+              value.rangeOfCharacter(from: .newlines) == nil,
+              !value.dropLast().contains(where: { ".!?".contains($0) }),
               !value.contains(where: \.isNumber)
         else { return nil }
 
         let words = value.lowercased().split { !$0.isLetter }.map(String.init)
         let wordSet = Set(words)
-        guard words.count >= 5 else { return nil }
+        guard wordSet.isDisjoint(with: target.contradictoryWords) else { return nil }
 
         let secondPerson = !wordSet.isDisjoint(with: ["you", "your", "youre", "youve"])
         switch intensity {
         case .gentle:
-            guard !secondPerson, words.count <= 20 else { return nil }
+            guard !secondPerson, (6...20).contains(words.count) else { return nil }
         case .playful:
-            guard secondPerson, words.count <= 26 else { return nil }
+            guard secondPerson, (8...26).contains(words.count) else { return nil }
         case .spicy:
-            guard secondPerson, words.count <= 20 else { return nil }
+            guard secondPerson, (7...20).contains(words.count) else { return nil }
             let hedges: Set<String> = ["perhaps", "maybe", "might", "could", "consider", "apparently"]
             guard hedges.isDisjoint(with: wordSet) else { return nil }
         }
@@ -127,6 +149,9 @@ enum RoastStyleContract {
 
         for topic in RoastTopic.allCases where topic != target.allowedTopic {
             guard topic.words.isDisjoint(with: wordSet) else { return nil }
+        }
+        if let topic = target.allowedTopic, topic == .steps || topic == .exercise {
+            guard !topic.words.isDisjoint(with: wordSet) else { return nil }
         }
         return String(value.prefix(220))
     }
@@ -188,6 +213,19 @@ enum RoastStyleContract {
         case (.waterMet, .playful): ["You finished the bottle quota and now your kidneys want a parade.", "You drank enough water and briefly resembled a functioning adult."]
         case (.waterMet, .spicy): ["You completed basic hydration without turning it into a personal crisis—historic.", "You defeated a bottle today; civilization may yet recover."]
 
+        case (.stepsUnderGoal, .gentle), (.stepsConsistency, .gentle):
+            ["The walking shoes appear to be on administrative leave.", "The step tally has maintained a remarkably modest public profile."]
+        case (.stepsUnderGoal, .playful), (.stepsConsistency, .playful):
+            ["You put walking on the agenda and gave it the time slot reserved for announcements.", "You treated steps like a meeting invitation with a very convenient decline button."]
+        case (.stepsUnderGoal, .spicy), (.stepsConsistency, .spicy):
+            ["You staffed the entire walking department with a pair of ornamental shoes.", "You ran the step tally like a bureau devoted entirely to postponement."]
+        case (.exerciseUnderGoal, .gentle), (.exerciseConsistency, .gentle):
+            ["The exercise schedule appears to have reserved most of its time for paperwork.", "The workout log remains remarkably economical with its minutes."]
+        case (.exerciseUnderGoal, .playful), (.exerciseConsistency, .playful):
+            ["You gave exercise a cameo and billed it as the main event.", "You scheduled the workout like a meeting everybody could decline."]
+        case (.exerciseUnderGoal, .spicy), (.exerciseConsistency, .spicy):
+            ["You turned exercise into an administrative department for cancelled appointments.", "You filed the workout under ambition and left execution in the waiting room."]
+
         case (.foodBad, .gentle): ["The menu showed enthusiasm where judgment would have helped.", "Nutritional intent appears to have left before the order arrived."]
         case (.foodBad, .playful): ["You assembled that plate like vegetables had secured legal protection.", "You fed the craving and left nutrition waiting outside without an appointment."]
         case (.foodBad, .spicy): ["You ate like nutrition had personally offended you.", "You turned a meal into evidence and handed the prosecution everything."]
@@ -236,13 +274,15 @@ private enum RoastTopic: CaseIterable {
     case water
     case food
     case steps
+    case exercise
 
     var words: Set<String> {
         switch self {
         case .sleep: ["sleep", "slept", "bedtime", "rest", "recovery", "night", "mattress", "pillow", "exhaustion"]
         case .water: ["water", "hydration", "hydrate", "bottle", "bottles", "kidney", "kidneys", "drink", "drinking"]
         case .food: ["food", "meal", "meals", "menu", "plate", "pantry", "nutrition", "nutritional", "dietary", "eat", "ate", "snack", "snacks"]
-        case .steps: ["step", "steps", "walking", "walk", "movement", "exercise", "workout", "gym", "run", "running"]
+        case .steps: ["step", "steps", "walking", "walk", "walked", "pedometer"]
+        case .exercise: ["movement", "exercise", "exercised", "workout", "workouts", "gym", "run", "running"]
         }
     }
 }

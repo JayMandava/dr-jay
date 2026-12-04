@@ -285,7 +285,8 @@ final class DayCoordinator {
     }
 
     @discardableResult
-    func logWaterBottle(useOnDeviceModel: Bool = true) async -> Bool {
+    func logWaterBottle(useOnDeviceModel: Bool = true, dayKey: String? = nil) async -> Bool {
+        guard dayKey == nil || dayKey == Date.now.dayKey else { return false }
         let log = todayLog()
         guard log.waterBottlesLogged < Int.max else { return false }
         let previousCount = log.waterBottlesLogged
@@ -693,7 +694,8 @@ final class DayCoordinator {
     /// Quick Yes/No from a notification action — coarser than `logSleepHours`
     /// but still useful for a fast reply without opening the app.
     @discardableResult
-    func recordSleepSelfReport(met: Bool) async -> Bool {
+    func recordSleepSelfReport(met: Bool, dayKey: String? = nil, useOnDeviceModel: Bool = true) async -> Bool {
+        guard dayKey == nil || dayKey == Date.now.dayKey else { return false }
         let log = todayLog()
         guard log.canEstimateSleepFromSelfReport else { return true }
         let previousHours = log.sleepHours
@@ -707,7 +709,7 @@ final class DayCoordinator {
         }
         let settings = SharedStore.loadSettings()
         let window = currentWindow(settings: settings)
-        _ = await generateAndRecord(kind: .sleep, window: window, met: met, log: log, settings: settings)
+        _ = await generateAndRecord(kind: .sleep, window: window, met: met, log: log, settings: settings, useOnDeviceModel: useOnDeviceModel)
 
         await pushSnapshot(log: log, settings: settings)
         await syncLiveActivity(log: log)
@@ -728,7 +730,7 @@ final class DayCoordinator {
 
         log.checkIns.append(CheckInRecord(
             window: window, kind: kind, timestamp: .now, met: met,
-            message: message.text, wasGeneratedByModel: useOnDeviceModel
+            message: message.text, wasGeneratedByModel: message.wasGeneratedByModel
         ))
         saveContext(operation: "Save check-in message")
         return message

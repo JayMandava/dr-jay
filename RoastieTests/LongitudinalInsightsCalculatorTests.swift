@@ -139,27 +139,26 @@ final class LongitudinalInsightsCalculatorTests: XCTestCase {
         XCTAssertEqual(report.metrics.first { $0.id == "food" }?.direction, .buildingBaseline)
     }
 
-    func testExerciseIsReportedWithoutBecomingAWeakestMetric() {
+    func testExerciseUsesTheConfiguredGoalAndCanBeThePriority() {
         let reference = date(2026, 9, 29)
-        let log = log(daysBefore: 0, reference: reference, sleep: 7, water: 4, food: 90)
-        log.exerciseEntries = [ExerciseEntry(
-            text: "30-minute run",
-            timestamp: reference,
-            category: .cardio,
-            durationMinutes: 30
-        )]
+        let logs = (1...7).map { offset in
+            let day = log(daysBefore: offset, reference: reference, sleep: 7, water: 4, food: 90)
+            day.exerciseEntries = [ExerciseEntry(text: "30-minute run", timestamp: day.date, category: .cardio, durationMinutes: 30)]
+            return day
+        }
 
         let report = LongitudinalInsightsCalculator.calculate(
-            logs: [log],
+            logs: logs,
             period: .sevenDays,
             referenceDate: reference,
-            calendar: calendar
+            calendar: calendar,
+            movementGoalMinutes: 60
         )
 
         let exercise = report.metrics.first { $0.id == "exercise" }
-        XCTAssertEqual(exercise?.value, "1")
-        XCTAssertEqual(exercise?.direction, .context)
-        XCTAssertNotEqual(report.primaryFocus, "Exercise")
+        XCTAssertEqual(exercise?.value, "50%")
+        XCTAssertEqual(exercise?.direction, .buildingBaseline)
+        XCTAssertEqual(report.primaryMetricID, "exercise")
     }
 
     func testPartialDaysAreExcludedFromComparableFoodScoresAndCoreCompleteness() {

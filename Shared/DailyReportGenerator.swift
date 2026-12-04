@@ -10,7 +10,6 @@ enum DailyReportGenerator {
         input: DailySummaryInput,
         result: DailySummaryResult,
         intensity: RoastIntensity,
-        foodRoastsEnabled: Bool,
         provider: BrainDumpModelProvider,
         previousRoast: String? = nil
     ) async -> ReportCommentary {
@@ -23,11 +22,9 @@ enum DailyReportGenerator {
                 detail: .init(label: "Alcohol and smoke", value: input.exposures.detail)
             )
         }
-        let target = roastTarget(
-            input: input,
-            result: result,
-            foodRoastsEnabled: foodRoastsEnabled
-        )
+        guard let target = result.roastTarget else {
+            return ReportCommentary(assessment: facts.verdict, roast: result.fallbackCommentary, action: facts.action)
+        }
         let generated: String?
 
         switch provider {
@@ -117,26 +114,6 @@ enum DailyReportGenerator {
     }
     #endif
 
-    private static func roastTarget(
-        input: DailySummaryInput,
-        result: DailySummaryResult,
-        foodRoastsEnabled: Bool
-    ) -> RoastTarget {
-        guard result.isComplete else { return .missingData }
-        if foodRoastsEnabled {
-            if let food = input.foodScore, food < 60 { return .foodUgly }
-            if let food = input.foodScore, food < 80 { return .foodBad }
-        }
-        if let sleep = input.sleepHours, sleep < AppConfig.sleepGoalHours { return .sleepUnder }
-        if let sleep = input.sleepHours, sleep > AppConfig.sleepGoalMaxHours { return .sleepOver }
-        if input.waterBottlesLogged < max(1, input.waterGoalBottles) { return .waterIncomplete }
-        return switch result.band {
-        case .good: .allGood
-        case .bad: .overallBad
-        case .ugly: .overallUgly
-        }
-    }
-
     private static func narrativeFacts(
         input: DailySummaryInput,
         result: DailySummaryResult
@@ -163,24 +140,17 @@ enum DailyReportGenerator {
         case .ugly: "The day lands firmly in ugly territory."
         }
 
-        let action: String
-        if let food = input.foodScore, food < 80 {
-            action = "Improve the next meal instead of trying to rescue the whole day."
-        } else if let sleep = input.sleepHours, sleep < AppConfig.sleepGoalHours {
-            action = "Protect a sleep window of at least 6 hours tonight."
-        } else if let sleep = input.sleepHours, sleep > AppConfig.sleepGoalMaxHours {
-            action = "Keep tonight’s sleep within the 6–9 hour range."
-        } else if input.waterBottlesLogged < max(1, input.waterGoalBottles) {
-            action = "Finish the full water goal before the night check-in."
-        } else if let steps = input.steps, steps < input.stepGoal {
-            action = "Plan time for a walk to make progress toward your step goal."
-        } else if (input.exerciseMinutes ?? 0) < input.movementGoalMinutes {
-            action = "Log the minutes you exercise toward your movement goal."
-        } else if input.steps == nil {
-            action = "Check that your step source is connected and synced."
+        let assessment: String
+        if result.focus == .complete || !input.exposures.isEmpty {
+            assessment = verdict
         } else {
-            action = "Repeat what worked tomorrow instead of treating consistency as optional."
+            let explanation = switch result.focus {
+            case .stepsUnavailable: "Steps contributed zero because a reading was unavailable."
+            case .exerciseUnlogged: "Exercise contributed zero because no duration was logged."
+            default: "The largest weighted shortfall was \(result.focus.label.lowercased())."
+            }
+            assessment = "\(verdict) \(explanation)"
         }
-        return (verdict, action)
+        return (assessment, result.focus.action)
     }
 }

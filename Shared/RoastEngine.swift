@@ -20,6 +20,7 @@ struct NudgeContext: Sendable {
 
 struct NudgeMessage: Sendable, Codable {
     var text: String
+    var wasGeneratedByModel = false
 }
 
 /// Swift freezes the factual check-in detail. The model writes only a roast
@@ -36,7 +37,7 @@ enum RoastEngine {
                target: target,
                intensity: context.intensity
            ) {
-            return NudgeMessage(text: compose(detail: context.detail, roast: roast))
+            return NudgeMessage(text: compose(detail: context.detail, roast: roast), wasGeneratedByModel: true)
         }
         #endif
 

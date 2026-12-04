@@ -110,9 +110,10 @@ shows configured and effective weights so this rebalancing is visible. Overall s
 The report can be generated on demand from Today. Its score, verdict, and
 calculation remain fixed; Swift writes the factual verdict and action while
 the selected on-device model contributes only a validated, non-factual barb.
-Good receives reluctant clinical approval, Bad roasts the weakest
-major factor, and Ugly receives the sharper clinical roast. The model
-is instructed not to repeat the visible score, weights, or metric list.
+Swift selects the goal with the biggest weighted shortfall for the next step
+and roast. Steps and exercise each account for half of Movement. Missing step
+readings or missing exercise durations get a factual explanation. The model
+writes one line about the chosen target.
 Intensity changes the construction, not merely a few adjectives: Gentle uses
 indirect clinical irony, Playful uses a direct absurd comparison, and Spicy
 uses a short accusation with no advice, hedging, or soft landing. Swift fixes
@@ -201,13 +202,13 @@ Insights and generated commentary are not saved in daily history or exports.
   to today; widget feedback timestamps are not included in JSON backups.
 - **App Intents** for logging bottles or sleep and checking current status
   through Siri.
-- Configurable morning, afternoon, and night local notifications, plus an
-  exact-time 10 p.m. report. Today's sleep/water check-ins pair the latest
-  goal status with an intensity-matched punchline from the local roast bank:
-  sarcastic praise when met, a goal-specific roast otherwise. Logging and
-  refreshes rebuild the remaining check-ins without waiting for a model.
-  Missing sleep data stays factual, and a rolling week of neutral reminders
-  avoids replaying today's verdict on future days if the app receives no refresh.
+- Morning and afternoon check-ins cover sleep and water. The night check-in
+  covers water and recorded movement shortfalls. Completed goals skip reminders,
+  and daytime water messages show progress toward the goal. Quick actions apply
+  to the date of their notification. The 10 p.m. preview uses the same priority
+  as the report, with alcohol and smoke details available inside the app.
+  Logging and refreshes rebuild the remaining check-ins from current data.
+  Future days use neutral reminders until the app has a current snapshot.
 
 ## Presence
 

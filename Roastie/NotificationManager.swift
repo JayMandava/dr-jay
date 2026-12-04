@@ -1,7 +1,7 @@
 import Foundation
 import UserNotifications
 
-/// Schedules a rolling week of six daily check-ins and exact-time
+/// Schedules a rolling week of goal check-ins and exact-time
 /// 10 p.m. summaries. Local notifications cannot be modified by a notification
 /// service extension at delivery time, so each request is personalized from
 /// the latest shared snapshot when it is scheduled. `DayCoordinator` calls
@@ -9,11 +9,18 @@ import UserNotifications
 enum NotificationManager {
 
     @MainActor private static var isRescheduling = false
-    @MainActor private static var pendingSettings: AppSettings?
-    @MainActor private static var pendingSummary: DailySummaryInput?
+    @MainActor private static var pendingSchedule: (settings: AppSettings, input: DailySummaryInput?, dayKey: String)?
 
     static func dailySummaryIdentifier(for dayKey: String) -> String {
         "daily.summary.\(dayKey)"
+    }
+
+    static func checkInDayKey(content: UNNotificationContent, identifier: String, kind: CheckKind) -> String? {
+        let parts = identifier.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == kind.rawValue, CheckInWindow(rawValue: String(parts[1])) != nil else { return nil }
+        let date = String(parts[2])
+        if let supplied = content.userInfo[AppConfig.UserInfoKey.dayKey] as? String, supplied != date { return nil }
+        return date
     }
 
     /// Invalidate only this day's stale score after a ledger mutation. Removing
@@ -75,16 +82,13 @@ enum NotificationManager {
     ) async {
         // Logging/Health updates can overlap at suspension points. Finish one
         // rebuild at a time, then apply the newest settings and snapshot last.
-        pendingSettings = settings
-        pendingSummary = dailySummaryInput
+        pendingSchedule = (settings, dailySummaryInput, Date.now.dayKey)
         guard !isRescheduling else { return }
         isRescheduling = true
         defer { isRescheduling = false }
-        while let nextSettings = pendingSettings {
-            let nextSummary = pendingSummary
-            pendingSettings = nil
-            pendingSummary = nil
-            await rebuild(settings: nextSettings, dailySummaryInput: nextSummary)
+        while let next = pendingSchedule {
+            pendingSchedule = nil
+            await rebuild(settings: next.settings, dailySummaryInput: next.input, dayKey: next.dayKey)
         }
     }
 
@@ -94,18 +98,23 @@ enum NotificationManager {
     }
 
     @MainActor
-    private static func rebuild(settings: AppSettings, dailySummaryInput: DailySummaryInput?) async {
+    private static func rebuild(settings: AppSettings, dailySummaryInput: DailySummaryInput?, dayKey: String) async {
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
-        await scheduleCheckIns(settings: SharedStore.loadSettings(), days: 7)
-        await scheduleDailySummaries(input: dailySummaryInput, settings: settings)
+        await scheduleCheckIns(settings: settings, days: 7, summary: dayKey == Date.now.dayKey ? dailySummaryInput : nil)
+        await scheduleDailySummaries(input: dayKey == Date.now.dayKey ? dailySummaryInput : nil, settings: settings)
         await scheduleBackupReminder()
     }
 
     @MainActor
-    private static func scheduleCheckIns(settings: AppSettings, days: Int) async {
+    private static func scheduleCheckIns(settings: AppSettings, days: Int, summary: DailySummaryInput? = nil) async {
         let now = Date()
-        let requests = checkInRequests(settings: settings, days: days, now: now, snapshot: SharedStore.loadSnapshot())
+        let requests = checkInRequests(settings: settings, days: days, now: now, snapshot: SharedStore.loadSnapshot(), summary: summary)
         let center = UNUserNotificationCenter.current()
+        let scheduled = Set(requests.map(\.identifier))
+        let skipped = CheckInWindow.allCases.flatMap { window in
+            [CheckKind.sleep, .water].map { "\($0.rawValue).\(window.rawValue).\(now.dayKey)" }
+        }.filter { !scheduled.contains($0) }
+        center.removePendingNotificationRequests(withIdentifiers: skipped)
         // Submit the whole snapshot before suspending, so a newer log can
         // replace these IDs without an older rebuild re-adding stale content.
         await withCheckedContinuation { continuation in
@@ -124,7 +133,7 @@ enum NotificationManager {
     }
 
     static func checkInRequests(
-        settings: AppSettings, days: Int, now: Date, snapshot: TodaySnapshot?
+        settings: AppSettings, days: Int, now: Date, snapshot: TodaySnapshot?, summary: DailySummaryInput? = nil
     ) -> [UNNotificationRequest] {
         let calendar = Calendar.current
         let today = snapshot.flatMap {
@@ -132,8 +141,7 @@ enum NotificationManager {
         }
         var requests: [UNNotificationRequest] = []
 
-        // 42 check-ins + 7 reports + 1 expiry reminder stay below iOS's
-        // 64-request limit. Never repeat today's verdict on a future day.
+        // Never repeat today's progress on a future day.
         for dayOffset in 0..<days {
             guard let day = calendar.date(byAdding: .day, value: dayOffset, to: now) else { continue }
             for window in CheckInWindow.allCases {
@@ -141,7 +149,9 @@ enum NotificationManager {
                 components.hour = settings.checkInHours[window] ?? window.defaultHour
                 components.minute = 0
                 guard let fireDate = calendar.date(from: components), fireDate > now else { continue }
-                for kind in [CheckKind.sleep, .water] {
+                let snapshot = dayOffset == 0 ? today : nil
+                let kinds: [CheckKind] = window == .night ? [.water] : [.sleep, .water]
+                for kind in kinds where !goalMet(kind, snapshot: snapshot) {
                     requests.append(checkInRequest(
                         kind: kind,
                         window: window,
@@ -149,13 +159,53 @@ enum NotificationManager {
                         dayKey: day.dayKey,
                         category: kind == .sleep ? AppConfig.NotificationCategory.sleepCheck : AppConfig.NotificationCategory.waterCheck,
                         settings: settings,
-                        snapshot: dayOffset == 0 ? today : nil
+                        snapshot: snapshot
+                    ))
+                }
+                if window == .night, dayOffset == 0, let summary, let message = movementMessage(summary) {
+                    let content = UNMutableNotificationContent()
+                    content.title = "Movement check"
+                    content.body = message
+                    content.sound = .default
+                    requests.append(UNNotificationRequest(
+                        identifier: "movement.night.\(day.dayKey)", content: content,
+                        trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
                     ))
                 }
             }
         }
 
         return requests
+    }
+
+    private static func goalMet(_ kind: CheckKind, snapshot: TodaySnapshot?) -> Bool {
+        guard let snapshot else { return false }
+        return switch kind {
+        case .sleep: GoalCalculator.sleepMet(hours: snapshot.sleepHours)
+        case .water: GoalCalculator.waterMet(bottlesLogged: snapshot.waterBottlesLogged, goal: snapshot.waterGoalBottles)
+        }
+    }
+
+    private static func movementMessage(_ input: DailySummaryInput) -> String? {
+        let stepGoal = max(1, input.stepGoal)
+        let exerciseGoal = max(1, input.movementGoalMinutes)
+        let steps = input.steps.flatMap { $0 < stepGoal ? $0 : nil }
+        let minutes = input.exerciseMinutes.flatMap { $0 < exerciseGoal ? $0 : nil }
+        if let steps, Double(steps) / Double(stepGoal) <= (minutes.map { Double($0) / Double(exerciseGoal) } ?? 1) {
+            return "\(steps.formatted()) of \(stepGoal.formatted()) steps. Check your progress in Dr Jay."
+        }
+        if let minutes {
+            return "\(minutes) of \(exerciseGoal) exercise minutes. Log any remaining activity in Dr Jay."
+        }
+        return nil
+    }
+
+    static func reportPreview(input: DailySummaryInput, settings: AppSettings) -> String {
+        guard input.exposures.isEmpty else { return "Your daily report is ready. Open Dr Jay to read it." }
+        let report = DailySummaryCalculator.calculate(input, intensity: settings.roastIntensity,
+                                                     profile: settings.dailyScoreProfile,
+                                                     foodRoastsEnabled: settings.foodRoastsEnabled)
+        return "\(report.score)/100 · \(report.band.rawValue). \(report.focus.action)"
     }
 
     /// A personalized report is scheduled for today when it has not passed.
@@ -179,13 +229,7 @@ enum NotificationManager {
             let content = UNMutableNotificationContent()
             content.title = "Dr Jay’s daily report"
             if dayOffset == 0, let input {
-                let report = DailySummaryCalculator.calculate(
-                    input,
-                    intensity: settings.roastIntensity,
-                    profile: settings.dailyScoreProfile,
-                    foodRoastsEnabled: settings.foodRoastsEnabled
-                )
-                content.body = "\(report.score)/100 · \(report.detail). \(report.roast)"
+                content.body = reportPreview(input: input, settings: settings)
             } else {
                 content.body = "Rounds are over. Open Dr Jay for today’s live report."
             }
@@ -254,6 +298,7 @@ enum NotificationManager {
         content.userInfo = [
             AppConfig.UserInfoKey.kind: kind.rawValue,
             AppConfig.UserInfoKey.window: window.rawValue,
+            AppConfig.UserInfoKey.dayKey: dayKey,
         ]
         content.interruptionLevel = .active
         content.sound = .default
@@ -284,6 +329,7 @@ enum NotificationManager {
         case .water:
             detail = GoalCalculator.waterDetail(bottlesLogged: snapshot.waterBottlesLogged, goal: snapshot.waterGoalBottles)
             met = GoalCalculator.waterMet(bottlesLogged: snapshot.waterBottlesLogged, goal: snapshot.waterGoalBottles)
+            if window != .night, !met { return "\(capitalized(detail)). Your water goal is still in progress." }
             target = met ? .waterMet : .waterIncomplete
         }
         // Alternate the approved punchlines across windows without model

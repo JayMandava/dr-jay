@@ -68,7 +68,7 @@ struct SettingsView: View {
                     SettingsFootnote("Food always contributes when assessed. Food Memories keeps your corrections on this device.")
                 }
 
-                Section("Check-in times") {
+                Section {
                     ForEach(CheckInWindow.allCases) { window in
                         Stepper(
                             "\(window.label): \(formattedHour(settings.checkInHours[window] ?? window.defaultHour))",
@@ -79,6 +79,10 @@ struct SettingsView: View {
                             in: 0...23
                         )
                     }
+                } header: {
+                    Text("Check-in times")
+                } footer: {
+                    SettingsFootnote("Night checks cover water and recorded movement progress. Your daily report is scheduled for 10 p.m.")
                 }
 
                 Section("Health & Wearables") {

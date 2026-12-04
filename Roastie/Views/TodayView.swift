@@ -459,7 +459,6 @@ struct TodayView: View {
             input: input,
             result: result,
             intensity: settings.roastIntensity,
-            foodRoastsEnabled: settings.foodRoastsEnabled,
             provider: commentaryModels.selectedProvider,
             previousRoast: previousRoast
         )

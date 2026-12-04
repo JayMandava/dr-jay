@@ -71,7 +71,7 @@ final class ExposureTests: XCTestCase {
         let value = input(exposure, complete: false)
         let result = DailySummaryCalculator.calculate(value)
         let report = await DailyReportGenerator.generate(input: value, result: result, intensity: .gentle,
-            foodRoastsEnabled: false, provider: .gemma)
+            provider: .gemma)
         XCTAssertTrue(report.assessment.contains("incomplete"))
         XCTAssertEqual(report.detail?.value, exposure.detail)
         XCTAssertEqual(report.roast, exposure.roast)
@@ -121,7 +121,7 @@ final class ExposureTests: XCTestCase {
         let previousInput = input(exposures)
         let previousReport = await DailyReportGenerator.generate(
             input: previousInput, result: DailySummaryCalculator.calculate(previousInput),
-            intensity: .gentle, foodRoastsEnabled: false, provider: .gemma)
+            intensity: .gentle, provider: .gemma)
         XCTAssertEqual(previousReport.detail?.value, exposures.detail)
         let emptyLedger = input()
         XCTAssertTrue(emptyLedger.exposures.isEmpty)

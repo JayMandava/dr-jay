@@ -20,7 +20,8 @@ struct HistoryView: View {
                     InsightsView(
                         intensity: settings.roastIntensity,
                         foodRoastsEnabled: settings.foodRoastsEnabled,
-                        stepGoal: settings.stepGoal
+                        stepGoal: settings.stepGoal,
+                        movementGoalMinutes: settings.movementGoalMinutes
                     )
                 } label: {
                     Label {

@@ -19,7 +19,10 @@ struct DailySummaryResult: Equatable, Sendable {
     let band: DailySummaryBand
     let isComplete: Bool
     let detail: String
-    let roast: String
+    let focus: DailyReportFocus
+    let roastTarget: RoastTarget?
+    let fallbackCommentary: String
+    var roast: String { "\(band.rawValue). \(fallbackCommentary)" }
     let profile: DailyScoreProfile
     let weightBreakdown: [DailyScoreWeightBreakdown]
 }
@@ -106,18 +109,36 @@ enum DailySummaryCalculator {
             )
         }
 
+        let focus: DailyReportFocus
+        if complete {
+            var losses: [(focus: DailyReportFocus, points: Double)] = weightedScores.compactMap { metric in
+                let points = (100 - metric.score) * metric.weight
+                switch metric.metric {
+                case .food: return (.food, points)
+                case .sleep: return ((input.sleepHours ?? 0) > AppConfig.sleepGoalMaxHours ? .sleepOver : .sleepUnder, points)
+                case .water: return (.water, points)
+                case .movement: return nil
+                }
+            }
+            losses.append((input.steps == nil ? .stepsUnavailable : .steps, (100 - stepScore) * weights.movement / 2))
+            losses.append((input.exerciseMinutes == nil ? .exerciseUnlogged : .exercise, (100 - exerciseScore) * weights.movement / 2))
+            focus = losses.filter { $0.points > 0 }.max { $0.points < $1.points }?.focus ?? .complete
+        } else {
+            focus = .incomplete
+        }
+        let target = focus.roastTarget(foodScore: input.foodScore, foodRoastsEnabled: foodRoastsEnabled)
+        let fallback = input.exposures.isEmpty
+            ? target.map { RoastStyleContract.fallback(target: $0, intensity: intensity) } ?? focus.neutralCommentary
+            : input.exposures.roast
+
         return DailySummaryResult(
             score: score,
             band: band,
             isComplete: complete,
             detail: detail(for: input),
-            roast: roast(
-                for: input,
-                band: band,
-                complete: complete,
-                intensity: intensity,
-                foodRoastsEnabled: foodRoastsEnabled
-            ),
+            focus: focus,
+            roastTarget: target,
+            fallbackCommentary: fallback,
             profile: profile,
             weightBreakdown: breakdown
         )
@@ -150,46 +171,6 @@ enum DailySummaryCalculator {
             exercise = "Exercise 0m"
         }
         return [sleep, water, food, steps, exercise, input.exposures.isEmpty ? nil : input.exposures.detail].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    private static func roast(
-        for input: DailySummaryInput,
-        band: DailySummaryBand,
-        complete: Bool,
-        intensity: RoastIntensity,
-        foodRoastsEnabled: Bool
-    ) -> String {
-        if !input.exposures.isEmpty {
-            return "\(band.rawValue). \(input.exposures.roast)"
-        }
-        let target = roastTarget(
-            for: input,
-            band: band,
-            complete: complete,
-            foodRoastsEnabled: foodRoastsEnabled
-        )
-        return "\(band.rawValue). \(RoastStyleContract.fallback(target: target, intensity: intensity))"
-    }
-
-    private static func roastTarget(
-        for input: DailySummaryInput,
-        band: DailySummaryBand,
-        complete: Bool,
-        foodRoastsEnabled: Bool
-    ) -> RoastTarget {
-        guard complete else { return .missingData }
-        if foodRoastsEnabled {
-            if let food = input.foodScore, food < 60 { return .foodUgly }
-            if let food = input.foodScore, food < 80 { return .foodBad }
-        }
-        if let sleep = input.sleepHours, sleep < AppConfig.sleepGoalHours { return .sleepUnder }
-        if let sleep = input.sleepHours, sleep > AppConfig.sleepGoalMaxHours { return .sleepOver }
-        if input.waterBottlesLogged < max(1, input.waterGoalBottles) { return .waterIncomplete }
-        return switch band {
-        case .good: .allGood
-        case .bad: .overallBad
-        case .ugly: .overallUgly
-        }
     }
 }
 

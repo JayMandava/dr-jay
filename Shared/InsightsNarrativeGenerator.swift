@@ -61,7 +61,7 @@ enum InsightsNarrativeGenerator {
         let detail = exercise.map { metric in
             ReportCommentary.Detail(
                 label: "Exercise",
-                value: "\(metric.value) session\(metric.value == "1" ? "" : "s") · \(metric.detail)"
+                value: "\(metric.value) of goal · \(metric.detail)"
             )
         }
         return ReportCommentary(assessment: facts.verdict, roast: roast, action: facts.action, detail: detail)
@@ -150,7 +150,7 @@ enum InsightsNarrativeGenerator {
             )
         }
 
-        let directions = report.metrics.filter { $0.id != "exercise" }.map(\.direction)
+        let directions = report.metrics.map(\.direction)
         if directions.contains(.slipping) {
             return ("At least one core metric is slipping.", report.recommendedAction, .slipping)
         }
@@ -174,6 +174,9 @@ enum InsightsNarrativeGenerator {
     ) -> RoastTarget {
         guard report.hasMinimumData else { return .baselineThin }
 
+        if report.primaryMetricID == "steps" { return .stepsConsistency }
+        if report.primaryMetricID == "exercise" { return .exerciseConsistency }
+
         let average = report.metrics.compactMap(\.score)
         let band = average.isEmpty
             ? DailySummaryBand.ugly
@@ -182,17 +185,18 @@ enum InsightsNarrativeGenerator {
         if band == .good, direction == .improving { return .trendImproving }
         if band == .good, direction == .steady { return .allGood }
 
-        let focus = report.primaryFocus.lowercased()
-        if focus.contains("sleep") { return .sleepConsistency }
-        if focus.contains("water") { return .waterConsistency }
-        if focus.contains("food"), foodRoastsEnabled { return .foodQuality }
+        switch report.primaryMetricID {
+        case "sleep": return .sleepConsistency
+        case "water": return .waterConsistency
+        case "food" where foodRoastsEnabled: return .foodQuality
+        default: break
+        }
 
         switch direction {
         case .improving: return .trendImproving
         case .steady: return .trendSteady
         case .slipping: return .trendSlipping
         case .buildingBaseline: return .baselineThin
-        case .context: return .baselineThin
         }
     }
 }
