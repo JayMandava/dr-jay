@@ -81,7 +81,7 @@ struct OnboardingView: View {
 
     private var subtitle: String {
         switch step {
-        case 0: "Dr Jay keeps you honest about sleep, water, food, and any exercise you choose to log — with private, on-device intelligence and a bedside manner problem."
+        case 0: "Dr Jay tracks your sleep, water, steps, and exercise goals alongside your food log, with private on-device intelligence and a bedside manner problem."
         case 1: "Every morning, afternoon, and night, Dr Jay checks whether you landed in the healthy 6–9 hour range."
         case 2: "Log a bottle every time you finish one. Dr Jay keeps checking until you hit the full daily goal."
         case 3: "Log what you ate in plain language. Dr Jay estimates its quality on device, and you can opt into food roasts later."

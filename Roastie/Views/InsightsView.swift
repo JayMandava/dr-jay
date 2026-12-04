@@ -5,14 +5,17 @@ struct InsightsView: View {
     @Query(sort: \DailyLog.date, order: .reverse) private var logs: [DailyLog]
     let intensity: RoastIntensity
     let foodRoastsEnabled: Bool
+    let stepGoal: Int
+    @AppStorage(AppConfig.DefaultsKey.dailyStepSource, store: AppConfig.sharedDefaults) private var stepSource = DailyStepSource.appleHealth
 
     @State private var period: InsightsPeriod = .sevenDays
-    @State private var commentary = ""
+    @State private var commentary: ReportCommentary?
     @State private var isGenerating = false
     @State private var commentaryModels = BrainDumpModelManager.shared
+    @State private var stepCounts: [Date: Int]?
 
     private var report: LongitudinalInsightReport {
-        LongitudinalInsightsCalculator.calculate(logs: logs, period: period)
+        LongitudinalInsightsCalculator.calculate(logs: logs, period: period, stepsByDay: stepCounts ?? [:], stepGoal: stepGoal)
     }
 
     private var presenceEntries: [PresenceEntry] {
@@ -63,13 +66,6 @@ struct InsightsView: View {
                         .clinicalCard()
                 }
 
-                Label(
-                    "Steps are excluded because Dr Jay does not store historical step totals.",
-                    systemImage: "figure.walk"
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding()
         }
@@ -77,7 +73,11 @@ struct InsightsView: View {
         .navigationTitle("Insights")
         .navigationBarTitleDisplayMode(.inline)
         .tint(DrJayTheme.primary)
-        .task(id: report.factSummary) {
+        .task(id: stepSource) {
+            await loadStepHistory()
+        }
+        .task(id: stepCounts.map { _ in report.factSummary }) {
+            guard stepCounts != nil else { return }
             await generateCommentary()
         }
     }
@@ -111,9 +111,12 @@ struct InsightsView: View {
                     ProgressView()
                 }
             }
-            Text(commentary.isEmpty ? "Reading the chart…" : commentary)
-                .font(.body)
-                .foregroundStyle(commentary.isEmpty ? .secondary : .primary)
+            if let commentary {
+                ReportCommentaryRows(commentary: commentary)
+            } else {
+                Text("Reading the chart…")
+                    .foregroundStyle(.secondary)
+            }
             if report.hasMinimumData {
                 Button("Regenerate") {
                     Task { await generateCommentary() }
@@ -199,16 +202,49 @@ struct InsightsView: View {
     }
 
     private func generateCommentary() async {
-        guard !isGenerating else { return }
+        let current = report
         isGenerating = true
-        let previousCommentary = commentary
-        commentary = await InsightsNarrativeGenerator.generate(
-            report: report,
+        let previousRoast = commentary?.roast
+        let generated = await InsightsNarrativeGenerator.generate(
+            report: current,
             intensity: intensity,
             foodRoastsEnabled: foodRoastsEnabled,
             provider: commentaryModels.selectedProvider,
-            previousCommentary: previousCommentary
+            previousRoast: previousRoast
         )
+        guard !Task.isCancelled, current == report else { return }
+        commentary = generated
         isGenerating = false
+    }
+
+    private func loadStepHistory() async {
+        let source = stepSource
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let start = calendar.date(byAdding: .day, value: -2 * InsightsPeriod.thirtyDays.rawValue, to: today) ?? today
+        let dates = start..<today
+        stepCounts = nil
+        let counts: [Date: Int]
+        do {
+            switch source {
+            case .appleHealth:
+                counts = try await HealthKitManager.shared.dailySteps(in: dates)
+            case .wearable:
+                let defaults = AppConfig.sharedDefaults
+                if defaults.bool(forKey: AppConfig.DefaultsKey.wearableEnabled),
+                   let band = defaults.string(forKey: AppConfig.DefaultsKey.wearableBand).flatMap(UUID.init(uuidString:)) {
+                    counts = try await Task.detached(priority: .userInitiated) {
+                        try Fit3History.loadSaved(for: band).dailySteps(in: dates, calendar: calendar)
+                    }.value
+                } else {
+                    counts = [:]
+                }
+            }
+        } catch {
+            AppLogger.report(error, operation: "Read step history for Insights", logger: AppLogger.health)
+            counts = [:]
+        }
+        guard !Task.isCancelled, source == stepSource else { return }
+        stepCounts = counts
     }
 }

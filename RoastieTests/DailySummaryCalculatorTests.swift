@@ -16,7 +16,7 @@ final class DailySummaryCalculatorTests: XCTestCase {
         XCTAssertEqual(result.profile, .balanced)
     }
 
-    func testMissingMovementInputsRebalanceTheRemainingWeights() {
+    func testMovementKeepsItsWeightWithoutStepsOrExercise() {
         let withoutSteps = DailySummaryCalculator.calculate(input(
             sleep: 7,
             water: 4,
@@ -32,12 +32,12 @@ final class DailySummaryCalculatorTests: XCTestCase {
             steps: 8_000
         ))
 
-        XCTAssertEqual(withoutSteps.score, 93)
+        XCTAssertEqual(withoutSteps.score, 84)
         XCTAssertEqual(withFullSteps.score, 89)
         let movement = withoutSteps.weightBreakdown.first { $0.metric == .movement }
-        XCTAssertNil(movement?.effectiveWeight)
+        XCTAssertEqual(movement?.effectiveWeight ?? 0, 0.10, accuracy: 0.001)
         let food = withoutSteps.weightBreakdown.first { $0.metric == .food }
-        XCTAssertEqual(food?.effectiveWeight ?? 0, 1.0 / 3.0, accuracy: 0.001)
+        XCTAssertEqual(food?.effectiveWeight ?? 0, 0.30, accuracy: 0.001)
     }
 
     func testStepsAloneCanAddAtMostFivePointsOnBalanced() {

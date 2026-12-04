@@ -39,17 +39,21 @@ struct DailyScoreWeightBreakdown: Equatable, Sendable {
     let effectiveWeight: Double?
 }
 
-enum DailySummaryBand: String, Equatable, Sendable {
+enum DailySummaryBand: String, CaseIterable, Equatable, Sendable {
     case good = "Good"
     case bad = "Bad"
     case ugly = "Ugly"
 
-    static func classify(_ score: Int) -> Self {
-        switch score {
-        case 80...: .good
-        case 60..<80: .bad
-        default: .ugly
+    var scoreRange: ClosedRange<Int> {
+        switch self {
+        case .good: 80...100
+        case .bad: 60...79
+        case .ugly: 0...59
         }
+    }
+
+    static func classify(_ score: Int) -> Self {
+        allCases.first { score >= $0.scoreRange.lowerBound } ?? .ugly
     }
 }
 
@@ -75,14 +79,9 @@ enum DailySummaryCalculator {
             weightedScores.append((.food, Double(foodScore.clamped(to: 0...100)), weights.food))
         }
 
-        let stepScore = input.steps.map {
-            min(1, Double(max(0, $0)) / Double(max(1, input.stepGoal))) * 100
-        }
-        let exerciseScore = ExerciseAnalyzer.score(minutes: input.exerciseMinutes, goalMinutes: input.movementGoalMinutes)
-        if stepScore != nil || exerciseScore != nil {
-            let movementScore = ((stepScore ?? 0) + (exerciseScore ?? 0)) / 2
-            weightedScores.append((.movement, movementScore, weights.movement))
-        }
+        let stepScore = min(1, Double(max(0, input.steps ?? 0)) / Double(max(1, input.stepGoal))) * 100
+        let exerciseScore = ExerciseAnalyzer.score(minutes: input.exerciseMinutes, goalMinutes: input.movementGoalMinutes) ?? 0
+        weightedScores.append((.movement, (stepScore + exerciseScore) / 2, weights.movement))
 
         let totalWeight = weightedScores.reduce(0) { $0 + $1.weight }
         let baseScore = Int((weightedScores.reduce(0) { $0 + $1.score * $1.weight } / totalWeight).rounded())
@@ -142,13 +141,13 @@ enum DailySummaryCalculator {
             food += " (\(coverage.isPartial ? "partial estimate; " : "")\(coverage.coverageDescription))"
         }
         let steps = input.steps.map { "Steps \($0.formatted())" } ?? "Steps —"
-        let exercise: String?
+        let exercise: String
         if let minutes = input.exerciseMinutes {
             exercise = "Exercise \(minutes)m"
         } else if input.exerciseEntryCount > 0 {
-            exercise = "Exercise logged"
+            exercise = "Exercise logged without duration"
         } else {
-            exercise = nil
+            exercise = "Exercise 0m"
         }
         return [sleep, water, food, steps, exercise, input.exposures.isEmpty ? nil : input.exposures.detail].compactMap { $0 }.joined(separator: " · ")
     }

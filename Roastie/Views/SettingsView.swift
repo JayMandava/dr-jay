@@ -45,7 +45,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Daily score")
                 } footer: {
-                    SettingsFootnote("Available metrics are reweighted to 100%. Missing sleep or incomplete food assessment makes the report provisional.")
+                    SettingsFootnote("Missing sleep or food rebalances the remaining weights. Steps and exercise always count towards Movement.")
                 }
 
                 Section {
@@ -128,7 +128,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Surroundings")
                 } footer: {
-                    SettingsFootnote("Off by default. Check Weather on Today shares your approximate location and IP address with Open-Meteo. No health logs are sent. The same area also picks food examples on your device. Details in Privacy Policy below.")
+                    SettingsFootnote("Off by default. Food Ideas on Today shares your approximate location and IP address with Open-Meteo. No health logs are sent. The same area also picks food examples on your device. Details in Privacy Policy below.")
                 }
 
                 Section("Appearance") {
@@ -174,6 +174,22 @@ struct SettingsView: View {
                     Text("On-device Models")
                 } footer: {
                     SettingsFootnote("Used for photo recognition, Brain Dump, Daily Report, and Insights. Metal is experimental and uses the same Gemma download. Photos fall back to CPU if Metal is unavailable.")
+                }
+
+                Section {
+                    ForEach(DailySummaryBand.allCases, id: \.self) { band in
+                        LabeledContent {
+                            Text("\(band.scoreRange.lowerBound)–\(band.scoreRange.upperBound)")
+                                .monospacedDigit()
+                        } label: {
+                            Label(band.rawValue, systemImage: "circle.fill")
+                                .foregroundStyle(band.tint)
+                        }
+                    }
+                } header: {
+                    Text("Report & Streaks")
+                } footer: {
+                    SettingsFootnote("The Daily Report scores sleep, water, food, steps, and exercise using your selected profile.\n\nYour streak counts consecutive days with 6–9 hours of sleep and your water goal met.")
                 }
 
                 Section {

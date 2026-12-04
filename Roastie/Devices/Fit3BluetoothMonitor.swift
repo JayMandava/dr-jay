@@ -54,7 +54,8 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
     @ObservationIgnored private let measurement = CBUUID(string: "2A37")
 
     @ObservationIgnored private var accessory: Fit3AccessorySession?
-    @ObservationIgnored private var lastForegroundSleepSync: Date?
+    @ObservationIgnored private var lastHistoryRequest: Date?
+    static let historyRefreshInterval: TimeInterval = 120
     private(set) var historyBand: UUID?
 
     func scan(preferredID: UUID? = nil) {
@@ -271,6 +272,7 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
             }
             accessory = session
             canSyncHistory = true
+            lastHistoryRequest = .now
             session.discoverChannels(in: stored)
         } else {
             syncStatus = .unavailable("This connection doesn’t expose stored readings.")
@@ -319,16 +321,19 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
     }
 
     func syncHistory() {
-        accessory?.sync()
+        requestHistory()
         importWorkouts()
     }
 
-    func syncSleepOnForeground() {
-        guard AppConfig.importsWearableSleep, let accessory else { return }
-        let now = Date.now
-        if let lastForegroundSleepSync,
-           (0..<900).contains(now.timeIntervalSince(lastForegroundSleepSync)) { return }
-        lastForegroundSleepSync = now
+    func refreshHistoryIfNeeded() {
+        if let lastHistoryRequest,
+           (0..<Self.historyRefreshInterval).contains(Date.now.timeIntervalSince(lastHistoryRequest)) { return }
+        requestHistory()
+    }
+
+    private func requestHistory() {
+        guard let accessory, syncStatus != .syncing else { return }
+        lastHistoryRequest = .now
         accessory.sync()
     }
 
@@ -373,6 +378,7 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
     private func endAccessorySession() {
         accessory?.stop()
         accessory = nil
+        lastHistoryRequest = nil
         canSyncHistory = false
         syncStatus = .idle
     }

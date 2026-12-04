@@ -5,7 +5,7 @@ extension Notification.Name {
     static let healthStepCountDidChange = Notification.Name("healthStepCountDidChange")
 }
 
-/// Reads sleep and the current day's step total from HealthKit. Read-only —
+/// Reads sleep and step totals from HealthKit. Read-only —
 /// Roastie never writes to Health. Step totals remain ephemeral and are not
 /// copied into the app's database, shared snapshot, or backup.
 @MainActor
@@ -72,6 +72,27 @@ final class HealthKitManager {
             }
             store.execute(query)
         }
+    }
+
+    func dailySteps(in dates: Range<Date>) async throws -> [Date: Int] {
+        guard isAvailable, let stepType = HKObjectType.quantityType(forIdentifier: .stepCount) else { return [:] }
+        let samples = HKQuery.predicateForSamples(
+            withStart: dates.lowerBound, end: dates.upperBound, options: .strictStartDate
+        )
+        let query = HKStatisticsCollectionQueryDescriptor(
+            predicate: .quantitySample(type: stepType, predicate: samples),
+            options: .cumulativeSum,
+            anchorDate: dates.upperBound,
+            intervalComponents: DateComponents(day: 1)
+        )
+        let collection = try await query.result(for: store)
+        var counts: [Date: Int] = [:]
+        collection.enumerateStatistics(from: dates.lowerBound, to: dates.upperBound) { statistic, _ in
+            if dates.contains(statistic.startDate), let total = statistic.sumQuantity()?.doubleValue(for: .count()) {
+                counts[statistic.startDate] = max(0, Int(total.rounded()))
+            }
+        }
+        return counts
     }
 
     /// HealthKit observer delivery is opportunistic, so this keeps the UI and

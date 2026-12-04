@@ -1,6 +1,16 @@
 import SwiftUI
 import UIKit
 
+extension DailySummaryBand {
+    var tint: Color {
+        switch self {
+        case .good: DrJayTheme.primary
+        case .bad: DrJayTheme.roast
+        case .ugly: DrJayTheme.ugly
+        }
+    }
+}
+
 enum AppTheme: String, CaseIterable, Identifiable {
     case powderedPastels
     case takeABreak
@@ -262,22 +272,28 @@ private struct ThemeRGB {
 }
 
 private struct ClinicalCardModifier: ViewModifier {
+    let fill: Color
+    let outline: Color
+
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         content
-            .background(
-                DrJayTheme.surface,
-                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-            )
+            .background { shape.fill(fill).shadow(color: .black.opacity(0.035), radius: 10, y: 3) }
             .overlay {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(DrJayTheme.outline.opacity(0.7), lineWidth: 0.5)
+                shape.strokeBorder(outline, lineWidth: 1)
+                    .allowsHitTesting(false)
             }
-            .shadow(color: .black.opacity(0.035), radius: 10, y: 3)
     }
 }
 
 extension View {
-    func clinicalCard() -> some View {
-        modifier(ClinicalCardModifier())
+    func clinicalCard(fill: Color = DrJayTheme.surface, outline: Color = DrJayTheme.outline.opacity(0.5)) -> some View {
+        modifier(ClinicalCardModifier(fill: fill, outline: outline))
+    }
+
+    func clinicalField(outline: Color = DrJayTheme.outline.opacity(0.5), lineWidth: CGFloat = 1) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return background(DrJayTheme.surface, in: shape)
+            .overlay { shape.strokeBorder(outline, lineWidth: lineWidth).allowsHitTesting(false) }
     }
 }

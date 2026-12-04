@@ -29,7 +29,7 @@ final class SurroundingsWeatherServiceTests: XCTestCase {
         XCTAssertFalse(service.isLoading)
         XCTAssertNil(service.snapshot)
         XCTAssertEqual(managerCreations, 0)
-        XCTAssertTrue(service.statusMessage?.contains("Check Weather") == true)
+        XCTAssertTrue(service.statusMessage?.contains("Food Ideas") == true)
         service.setEnabled(false)
     }
 

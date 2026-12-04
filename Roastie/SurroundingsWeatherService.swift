@@ -36,7 +36,7 @@ final class SurroundingsWeatherService: NSObject, @preconcurrency CLLocationMana
             expiryTask = nil
             statusMessage = nil
         } else {
-            statusMessage = "Tap Check Weather to share your approximate location with Open-Meteo."
+            statusMessage = "Tap Food Ideas to share your approximate location with Open-Meteo."
         }
     }
 
@@ -60,7 +60,7 @@ final class SurroundingsWeatherService: NSObject, @preconcurrency CLLocationMana
         timeoutTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(45)) } catch { return }
             guard let self, self.enabled, self.generation == requestGeneration else { return }
-            self.finishWithError("Location took too long. Check location permission in Settings, then tap Check Weather.")
+            self.finishWithError("Location took too long. Check location permission in Settings, then tap Food Ideas.")
         }
         handleAuthorization(manager)
     }
@@ -80,9 +80,9 @@ final class SurroundingsWeatherService: NSObject, @preconcurrency CLLocationMana
             statusMessage = "Finding your approximate location…"
             manager.requestLocation()
         case .denied, .restricted:
-            finishWithError("Location access is unavailable. Enable location for this app in Settings, then tap Check Weather.")
+            finishWithError("Location access is unavailable. Enable location for this app in Settings, then tap Food Ideas.")
         @unknown default:
-            finishWithError("Location is unavailable. Try Check Weather again.")
+            finishWithError("Location is unavailable. Try again.")
         }
     }
 
@@ -92,7 +92,7 @@ final class SurroundingsWeatherService: NSObject, @preconcurrency CLLocationMana
             $0.horizontalAccuracy >= 0 && abs($0.timestamp.timeIntervalSinceNow) < 5 * 60
                 && CLLocationCoordinate2DIsValid($0.coordinate)
         }) else {
-            finishWithError("A recent location was unavailable. Try Check Weather again.")
+            finishWithError("A recent location was unavailable. Try again.")
             return
         }
         let latitude = (location.coordinate.latitude * 10).rounded() / 10
@@ -105,7 +105,7 @@ final class SurroundingsWeatherService: NSObject, @preconcurrency CLLocationMana
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         guard enabled, isLoading, manager === locationManager else { return }
-        finishWithError("Could not find your location. Check Location Services and try Check Weather again.")
+        finishWithError("Could not find your location. Check Location Services and try again.")
     }
 
     private func fetchWeather(latitude: Double, longitude: Double, requestGeneration: UUID) {
@@ -136,7 +136,7 @@ final class SurroundingsWeatherService: NSObject, @preconcurrency CLLocationMana
                 try Task.checkCancellation()
                 guard let self, self.enabled, self.generation == requestGeneration else { return }
                 guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
-                    self.finishWithError("Weather service is unavailable. Try Check Weather later.")
+                    self.finishWithError("Weather service is unavailable. Try again later.")
                     return
                 }
                 let current = try JSONDecoder().decode(WeatherResponse.self, from: data).current
@@ -147,7 +147,7 @@ final class SurroundingsWeatherService: NSObject, @preconcurrency CLLocationMana
                       current.humidity.isFinite, (0...100).contains(current.humidity),
                       Self.validWeatherCodes.contains(current.weatherCode),
                       current.time.isFinite, (-600...7200).contains(sourceAge) else {
-                    self.finishWithError("Weather data was outdated or incomplete. Try Check Weather later.")
+                    self.finishWithError("Weather data was outdated or incomplete. Try again later.")
                     return
                 }
                 self.snapshot = SurroundingsWeather(
@@ -166,12 +166,12 @@ final class SurroundingsWeatherService: NSObject, @preconcurrency CLLocationMana
                     do { try await Task.sleep(for: .seconds(Self.cacheLifetime)) } catch { return }
                     guard let self, self.enabled, self.generation == requestGeneration else { return }
                     self.snapshot = nil
-                    self.statusMessage = "Weather has expired. Tap Check Weather for an update."
+                    self.statusMessage = "Weather has expired. Tap Food Ideas for an update."
                 }
             } catch {
                 guard !Task.isCancelled, let self, self.enabled,
                       self.generation == requestGeneration else { return }
-                self.finishWithError("Could not load weather. Check your internet connection and tap Check Weather.")
+                self.finishWithError("Could not load weather. Check your internet connection and tap Food Ideas.")
             }
         }
     }

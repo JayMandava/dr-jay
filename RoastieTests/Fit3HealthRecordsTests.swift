@@ -26,6 +26,34 @@ final class Fit3HealthRecordsTests: XCTestCase {
                        [.stress(time: now, score: 42)])
     }
 
+    func testLatestBloodOxygenSurvivesDayRolloverAndOtherSyncs() {
+        let measuredAt = date(stamp)
+        let tomorrow = measuredAt.addingTimeInterval(86_400)
+        var history = Fit3History()
+        history.merge([.bloodOxygen(time: measuredAt.addingTimeInterval(-60), percent: 96),
+                       .bloodOxygen(time: measuredAt, percent: 98)], now: measuredAt)
+        history.merge([.heartRate(time: tomorrow, bpm: 75)], now: tomorrow)
+
+        XCTAssertEqual(history.latestBloodOxygen(at: tomorrow)?.percent, 98)
+        XCTAssertEqual(history.latestBloodOxygen(at: tomorrow)?.time, measuredAt)
+        XCTAssertNil(history.latestBloodOxygen(at: measuredAt.addingTimeInterval(8 * 86_400)))
+    }
+
+    func testDailyStepsCombineSamplesAndLeaveMissingDaysUnreported() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let start = calendar.startOfDay(for: date(stamp))
+        let next = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: start))
+        let end = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: next))
+        var history = Fit3History()
+        history.merge([.steps(start: start, count: 200), .steps(start: start.addingTimeInterval(60), count: 300),
+                       .steps(start: end, count: 700)], now: end)
+
+        XCTAssertEqual(history.dailySteps(in: start..<end, calendar: calendar), [start: 500])
+        XCTAssertEqual(history.steps(on: start, calendar: calendar), 500)
+        XCTAssertNil(history.steps(on: next, calendar: calendar))
+    }
+
     func testSleepStageRetainsAwakeIntervals() {
         let fields: [(UInt8, UInt32)] = [(1, stamp), (2, stamp + 600), (3, 0), (5, 0),
                                          (82, 40_001), (151, 0), (153, 0)]

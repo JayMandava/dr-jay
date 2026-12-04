@@ -45,12 +45,13 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
+        CADisableMinimumFrameDurationOnPhone: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        NSLocationWhenInUseUsageDescription: "After you enable Surroundings Awareness and tap Check Weather, Dr Jay uses your approximate area to request weather from Open-Meteo and to suggest regional food ideas on your device. No health logs are shared."
+        NSLocationWhenInUseUsageDescription: "After you enable Surroundings Awareness and tap Food Ideas, Dr Jay uses your approximate area to request weather from Open-Meteo and to suggest regional food ideas on your device. No health logs are shared."
         NSBluetoothAlwaysUsageDescription: "Dr Jay uses Bluetooth only when you choose to connect to your Galaxy Fit3 for health readings."
-        NSHealthShareUsageDescription: "Dr Jay reads sleep and steps for your daily report."
+        NSHealthShareUsageDescription: "Dr Jay reads sleep and steps for your daily report and step trends in Insights."
         NSCameraUsageDescription: "Take a meal photo so Dr Jay can suggest a food description on your device."
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true

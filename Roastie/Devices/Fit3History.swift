@@ -2,13 +2,14 @@ import Foundation
 
 struct Fit3History: Codable, Equatable {
     typealias Record = Fit3HealthRecords.Record
+    private static let retentionInterval: TimeInterval = 7 * 24 * 3600
 
     private(set) var records: [Record] = []
     private(set) var lastSyncedAt: Date?
 
     @discardableResult
     mutating func merge(_ incoming: [Record], now: Date) -> Bool {
-        let cutoff = now.addingTimeInterval(-7 * 24 * 3600)
+        let cutoff = now.addingTimeInterval(-Self.retentionInterval)
         var unique: [Record.Key: Record] = [:]
         for record in records + incoming where record.timestamp >= cutoff {
             unique[record.key] = record
@@ -20,11 +21,17 @@ struct Fit3History: Codable, Equatable {
     }
 
     func steps(on date: Date, calendar: Calendar = .current) -> Int? {
-        let counts = records.compactMap { record -> Int? in
-            guard case .steps(let start, let count) = record, calendar.isDate(start, inSameDayAs: date) else { return nil }
-            return count
+        let start = calendar.startOfDay(for: date)
+        guard let end = calendar.date(byAdding: .day, value: 1, to: start) else { return nil }
+        return dailySteps(in: start..<end, calendar: calendar)[start]
+    }
+
+    func dailySteps(in dates: Range<Date>, calendar: Calendar = .current) -> [Date: Int] {
+        records.reduce(into: [:]) { totals, record in
+            if case .steps(let start, let count) = record, dates.contains(start) {
+                totals[calendar.startOfDay(for: start), default: 0] += count
+            }
         }
-        return counts.isEmpty ? nil : counts.reduce(0, +)
     }
 
     func sleepHours(at date: Date, calendar: Calendar = .current) -> Double? {
@@ -60,9 +67,11 @@ struct Fit3History: Codable, Equatable {
         return nil
     }
 
-    func bloodOxygen(on date: Date, calendar: Calendar = .current) -> Int? {
+    func latestBloodOxygen(at date: Date) -> (time: Date, percent: Int)? {
+        let earliest = date.addingTimeInterval(-Self.retentionInterval)
         for record in records.reversed() {
-            if case .bloodOxygen(let time, let percent) = record, calendar.isDate(time, inSameDayAs: date) { return percent }
+            if record.timestamp < earliest { break }
+            if case .bloodOxygen(let time, let percent) = record, time <= date { return (time, percent) }
         }
         return nil
     }
@@ -112,7 +121,7 @@ struct Fit3History: Codable, Equatable {
         let file = Self.directory.appending(path: name)
         guard FileManager.default.fileExists(atPath: file.path) else { return }
         let batches = try JSONDecoder().decode([PendingBatch].self, from: Data(contentsOf: file))
-        let cutoff = now.addingTimeInterval(-7 * 24 * 3600)
+        let cutoff = now.addingTimeInterval(-Self.retentionInterval)
         var remaining: [PendingBatch] = []
         var recovered: [Record] = []
         for batch in batches where batch.receivedAt >= cutoff {
@@ -138,7 +147,7 @@ struct Fit3History: Codable, Equatable {
         if FileManager.default.fileExists(atPath: file.path) {
             batches = try JSONDecoder().decode([PendingBatch].self, from: Data(contentsOf: file))
         }
-        let cutoff = now.addingTimeInterval(-7 * 24 * 3600)
+        let cutoff = now.addingTimeInterval(-Self.retentionInterval)
         batches.removeAll { $0.receivedAt < cutoff || $0.payload == payload }
         batches.append(PendingBatch(receivedAt: now, payload: payload))
         var bytes = batches.reduce(0) { $0 + $1.payload.count }

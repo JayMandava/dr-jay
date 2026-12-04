@@ -11,8 +11,8 @@ enum InsightsNarrativeGenerator {
         intensity: RoastIntensity,
         foodRoastsEnabled: Bool,
         provider: BrainDumpModelProvider,
-        previousCommentary: String? = nil
-    ) async -> String {
+        previousRoast: String? = nil
+    ) async -> ReportCommentary {
         let facts = narrativeFacts(report)
         let target = roastTarget(
             report: report,
@@ -21,13 +21,10 @@ enum InsightsNarrativeGenerator {
         )
 
         guard report.hasMinimumData else {
-            return compose(
-                facts: facts,
-                roast: RoastStyleContract.fallback(
-                    target: target,
-                    intensity: intensity,
-                    excluding: previousCommentary
-                )
+            return ReportCommentary(
+                assessment: facts.verdict,
+                roast: RoastStyleContract.fallback(target: target, intensity: intensity, excluding: previousRoast),
+                action: facts.action
             )
         }
 
@@ -38,7 +35,7 @@ enum InsightsNarrativeGenerator {
                 provider: provider,
                 target: target,
                 intensity: intensity,
-                previousCommentary: previousCommentary
+                previousRoast: previousRoast
             )
         case .apple:
             #if canImport(FoundationModels)
@@ -46,7 +43,7 @@ enum InsightsNarrativeGenerator {
                 generated = await generateWithApple(
                     target: target,
                     intensity: intensity,
-                    previousCommentary: previousCommentary
+                    previousRoast: previousRoast
                 )
             } else {
                 generated = nil
@@ -56,38 +53,31 @@ enum InsightsNarrativeGenerator {
             #endif
         }
 
-        if let roast = RoastStyleContract.validated(
-            generated,
-            target: target,
-            intensity: intensity
-        ) {
-            let commentary = compose(facts: facts, roast: roast)
-            if !matches(commentary, previousCommentary) {
-                return commentary
-            }
-        }
-
-        return compose(
-            facts: facts,
-            roast: RoastStyleContract.fallback(
-                target: target,
-                intensity: intensity,
-                excluding: previousCommentary
+        let validated = RoastStyleContract.validated(generated, target: target, intensity: intensity)
+        let roast = validated.flatMap { line in
+            previousRoast?.localizedCaseInsensitiveCompare(line) == .orderedSame ? nil : line
+        } ?? RoastStyleContract.fallback(target: target, intensity: intensity, excluding: previousRoast)
+        let exercise = report.metrics.first { $0.id == "exercise" && $0.value != "—" }
+        let detail = exercise.map { metric in
+            ReportCommentary.Detail(
+                label: "Exercise",
+                value: "\(metric.value) session\(metric.value == "1" ? "" : "s") · \(metric.detail)"
             )
-        )
+        }
+        return ReportCommentary(assessment: facts.verdict, roast: roast, action: facts.action, detail: detail)
     }
 
     private static func generateWithGemma(
         provider: BrainDumpModelProvider,
         target: RoastTarget,
         intensity: RoastIntensity,
-        previousCommentary: String?
+        previousRoast: String?
     ) async -> String? {
         do {
             return try await GemmaBrainDumpService.shared.respond(
                 to: [BrainDumpConversationTurn(
                     role: "user",
-                    text: variationPrompt(previousCommentary: previousCommentary)
+                    text: variationPrompt(previousRoast: previousRoast)
                 )],
                 instructions: RoastStyleContract.modelInstructions(
                     target: target,
@@ -106,7 +96,7 @@ enum InsightsNarrativeGenerator {
     private static func generateWithApple(
         target: RoastTarget,
         intensity: RoastIntensity,
-        previousCommentary: String?
+        previousRoast: String?
     ) async -> String? {
         guard case .available = SystemLanguageModel.default.availability else { return nil }
 
@@ -118,7 +108,7 @@ enum InsightsNarrativeGenerator {
         )
         do {
             let response = try await session.respond(
-                to: variationPrompt(previousCommentary: previousCommentary),
+                to: variationPrompt(previousRoast: previousRoast),
                 generating: GeneratedRoast.self,
                 options: GenerationOptions(temperature: 0.9, maximumResponseTokens: 80)
             )
@@ -137,13 +127,13 @@ enum InsightsNarrativeGenerator {
     }
     #endif
 
-    private static func variationPrompt(previousCommentary: String?) -> String {
-        let previous = previousCommentary ?? "None"
+    private static func variationPrompt(previousRoast: String?) -> String {
+        let previous = previousRoast ?? "None"
         let cue = ["bureaucratic failure", "clinical absurdity", "failed competence", "case-file embarrassment"]
             .randomElement() ?? "clinical absurdity"
         return """
         Optional comic angle: \(cue).
-        Previous full commentary, supplied only to prevent repetition: <previous>\(previous)</previous>
+        Previous roast, supplied only to prevent repetition: <previous>\(previous)</previous>
         Write a different roast without reusing its distinctive wording.
         """
     }
@@ -160,18 +150,15 @@ enum InsightsNarrativeGenerator {
             )
         }
 
-        let exerciseFact = report.metrics.first { $0.id == "exercise" && $0.value != "—" }
-            .map { " Optional exercise log: \($0.value) session\($0.value == "1" ? "" : "s"), \($0.detail)." }
-            ?? ""
         let directions = report.metrics.filter { $0.id != "exercise" }.map(\.direction)
         if directions.contains(.slipping) {
-            return ("At least one core metric is slipping.\(exerciseFact)", report.recommendedAction, .slipping)
+            return ("At least one core metric is slipping.", report.recommendedAction, .slipping)
         }
         if directions.contains(.improving) {
-            return ("The overall direction is improving.\(exerciseFact)", report.recommendedAction, .improving)
+            return ("The overall direction is improving.", report.recommendedAction, .improving)
         }
         if report.hasComparisonBaseline {
-            return ("The overall pattern is steady.\(exerciseFact)", report.recommendedAction, .steady)
+            return ("The overall pattern is steady.", report.recommendedAction, .steady)
         }
         return (
             "The current baseline is usable, but comparison history is still thin.",
@@ -207,18 +194,5 @@ enum InsightsNarrativeGenerator {
         case .buildingBaseline: return .baselineThin
         case .context: return .baselineThin
         }
-    }
-
-    private static func compose(
-        facts: (verdict: String, action: String, direction: InsightDirection),
-        roast: String
-    ) -> String {
-        "\(facts.verdict) \(roast)\n\nPrescription: \(facts.action)"
-    }
-
-    private static func matches(_ value: String, _ previous: String?) -> Bool {
-        guard let previous else { return false }
-        return value.trimmingCharacters(in: .whitespacesAndNewlines)
-            .caseInsensitiveCompare(previous.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
     }
 }

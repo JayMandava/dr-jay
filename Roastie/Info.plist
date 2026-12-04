@@ -6,6 +6,8 @@
 	<array>
 		<string>dev.jeyanth.roastie.dailyrefresh</string>
 	</array>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
@@ -31,9 +33,9 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Take a meal photo so Dr Jay can suggest a food description on your device.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Dr Jay reads sleep and steps for your daily report.</string>
+	<string>Dr Jay reads sleep and steps for your daily report and step trends in Insights.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>After you enable Surroundings Awareness and tap Check Weather, Dr Jay uses your approximate area to request weather from Open-Meteo and to suggest regional food ideas on your device. No health logs are shared.</string>
+	<string>After you enable Surroundings Awareness and tap Food Ideas, Dr Jay uses your approximate area to request weather from Open-Meteo and to suggest regional food ideas on your device. No health logs are shared.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

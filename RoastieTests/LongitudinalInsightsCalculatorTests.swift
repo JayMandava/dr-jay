@@ -49,6 +49,39 @@ final class LongitudinalInsightsCalculatorTests: XCTestCase {
         XCTAssertEqual(report.metrics.first { $0.id == "food" }?.direction, .improving)
     }
 
+    func testStepTrendUsesCompletedDaysAndTheConfiguredGoal() throws {
+        let reference = date(2026, 9, 29)
+        var counts = [calendar.startOfDay(for: reference): 30_000]
+        for offset in 1...14 {
+            let day = try XCTUnwrap(calendar.date(byAdding: .day, value: -offset, to: calendar.startOfDay(for: reference)))
+            counts[day] = offset <= 7 ? 6_000 : 3_000
+        }
+
+        let report = LongitudinalInsightsCalculator.calculate(
+            logs: [], period: .sevenDays, referenceDate: reference, calendar: calendar,
+            stepsByDay: counts, stepGoal: 6_000
+        )
+        let steps = try XCTUnwrap(report.metrics.first { $0.id == "steps" })
+        XCTAssertEqual(steps.score, 100)
+        XCTAssertEqual(steps.direction, .improving)
+        XCTAssertTrue(steps.detail.contains("7 of 7"))
+    }
+
+    func testStepCoverageKeepsRecordedZeroAndSkipsMissingDays() throws {
+        let reference = date(2026, 9, 29)
+        let today = calendar.startOfDay(for: reference)
+        let yesterday = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: today))
+        let before = try XCTUnwrap(calendar.date(byAdding: .day, value: -2, to: today))
+        let report = LongitudinalInsightsCalculator.calculate(
+            logs: [], period: .thirtyDays, referenceDate: reference, calendar: calendar,
+            stepsByDay: [yesterday: 0, before: 8_000]
+        )
+        let steps = try XCTUnwrap(report.metrics.first { $0.id == "steps" })
+        XCTAssertEqual(steps.score, 50)
+        XCTAssertEqual(steps.direction, .buildingBaseline)
+        XCTAssertTrue(steps.detail.contains("2 of 30"))
+    }
+
     func testExposureTotalsUseConfirmedFoodAnalysis() {
         let reference = date(2026, 9, 29)
         let log = log(daysBefore: 0, reference: reference, sleep: 7, water: 4, food: 80)

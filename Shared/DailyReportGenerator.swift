@@ -12,14 +12,15 @@ enum DailyReportGenerator {
         intensity: RoastIntensity,
         foodRoastsEnabled: Bool,
         provider: BrainDumpModelProvider,
-        previousCommentary: String? = nil
-    ) async -> String {
+        previousRoast: String? = nil
+    ) async -> ReportCommentary {
         let facts = narrativeFacts(input: input, result: result)
         if !input.exposures.isEmpty {
-            return compose(
-                facts: (facts.verdict + " " + input.exposures.detail + ".",
-                        "Do not add more alcohol or cigarettes. No amount is risk-free; these points are an app policy, not a medical risk score."),
-                roast: input.exposures.roast
+            return ReportCommentary(
+                assessment: facts.verdict,
+                roast: input.exposures.roast,
+                action: "Do not add more alcohol or cigarettes. No amount is risk-free; these points are an app policy, not a medical risk score.",
+                detail: .init(label: "Alcohol and smoke", value: input.exposures.detail)
             )
         }
         let target = roastTarget(
@@ -51,25 +52,11 @@ enum DailyReportGenerator {
             #endif
         }
 
-        if let roast = RoastStyleContract.validated(
-            generated,
-            target: target,
-            intensity: intensity
-        ) {
-            let commentary = compose(facts: facts, roast: roast)
-            if !matches(commentary, previousCommentary) {
-                return commentary
-            }
-        }
-
-        return compose(
-            facts: facts,
-            roast: RoastStyleContract.fallback(
-                target: target,
-                intensity: intensity,
-                excluding: previousCommentary
-            )
-        )
+        let validated = RoastStyleContract.validated(generated, target: target, intensity: intensity)
+        let roast = validated.flatMap { line in
+            previousRoast?.localizedCaseInsensitiveCompare(line) == .orderedSame ? nil : line
+        } ?? RoastStyleContract.fallback(target: target, intensity: intensity, excluding: previousRoast)
+        return ReportCommentary(assessment: facts.verdict, roast: roast, action: facts.action)
     }
 
     private static func generateWithGemma(
@@ -185,23 +172,15 @@ enum DailyReportGenerator {
             action = "Keep tonight’s sleep within the 6–9 hour range."
         } else if input.waterBottlesLogged < max(1, input.waterGoalBottles) {
             action = "Finish the full water goal before the night check-in."
+        } else if let steps = input.steps, steps < input.stepGoal {
+            action = "Plan time for a walk to make progress toward your step goal."
+        } else if (input.exerciseMinutes ?? 0) < input.movementGoalMinutes {
+            action = "Log the minutes you exercise toward your movement goal."
+        } else if input.steps == nil {
+            action = "Check that your step source is connected and synced."
         } else {
             action = "Repeat what worked tomorrow instead of treating consistency as optional."
         }
         return (verdict, action)
     }
-
-    private static func compose(
-        facts: (verdict: String, action: String),
-        roast: String
-    ) -> String {
-        "\(facts.verdict) \(roast)\n\nPrescription: \(facts.action)"
-    }
-
-    private static func matches(_ value: String, _ previous: String?) -> Bool {
-        guard let previous else { return false }
-        return value.trimmingCharacters(in: .whitespacesAndNewlines)
-            .caseInsensitiveCompare(previous.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
-    }
 }
-

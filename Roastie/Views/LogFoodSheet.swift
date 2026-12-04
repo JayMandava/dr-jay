@@ -57,11 +57,7 @@ struct LogFoodSheet: View {
                         .scrollContentBackground(.hidden)
                         .padding(8)
                 }
-                .background(DrJayTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(DrJayTheme.outline.opacity(0.7), lineWidth: 0.5)
-                }
+                .clinicalField()
 
                 Label(
                     "Food is assessed on this device. Nothing is sent elsewhere.",

@@ -11,6 +11,7 @@ struct TodayView: View {
     /// Bottles still to log when weather was last checked; in memory only.
     @State private var waterRemainingAtCheck: Int?
     @State private var showSettings = false
+    @State private var showFoodIdeas = false
     @State private var showSleepSheet = false
     @State private var showFoodSheet = false
     @State private var showExerciseSheet = false
@@ -24,7 +25,7 @@ struct TodayView: View {
     @State private var stepLoadFinished = false
     @State private var showDailyReport = false
     @State private var reportResult: DailySummaryResult?
-    @State private var reportCommentary: String?
+    @State private var reportCommentary: ReportCommentary?
     @State private var isGeneratingReport = false
     @State private var commentaryModels = BrainDumpModelManager.shared
     @State private var fit3Monitor = Fit3BluetoothMonitor()
@@ -48,9 +49,9 @@ struct TodayView: View {
     private var stepStatus: String? {
         switch stepSource {
         case .appleHealth:
-            return isLoadingSteps || !stepLoadFinished ? "Reading Health…" : nil
+            return isLoadingSteps || !stepLoadFinished ? "Reading steps…" : nil
         case .wearable:
-            return wearableEnabled && fit3Monitor.syncStatus == .syncing ? "Syncing wearable…" : nil
+            return wearableEnabled && fit3Monitor.syncStatus == .syncing ? "Reading steps…" : nil
         }
     }
 
@@ -82,24 +83,9 @@ struct TodayView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
-                    HStack {
-                        RingView(
-                            progress: today?.sleepProgress ?? 0,
-                            color: DrJayTheme.sleep,
-                            icon: "moon.zzz.fill",
-                            title: "Sleep",
-                            subtitle: sleepSubtitle
-                        )
-                        RingView(
-                            progress: today?.waterProgress ?? 0,
-                            color: DrJayTheme.water,
-                            icon: "drop.fill",
-                            title: "Water",
-                            subtitle: GoalCalculator.waterDetail(bottlesLogged: today?.waterBottlesLogged ?? 0, goal: today?.waterGoalBottles ?? settings.waterGoalBottles)
-                        )
-                    }
-                    .padding(.top, 8)
+                LazyVStack(spacing: 20) {
+                    goalRings
+                        .padding(.top, 8)
 
                     GlassEffectContainer(spacing: 12) {
                         HStack(spacing: 12) {
@@ -135,11 +121,15 @@ struct TodayView: View {
 
                     if let latest = today?.checkIns.last {
                         LatestMessageCard(record: latest)
-                            .id(latest.id)
-                            .transition(.asymmetric(
-                                insertion: .move(edge: .top).combined(with: .opacity),
-                                removal: .opacity
-                            ))
+                        if let earlier = today?.checkIns.dropLast(), !earlier.isEmpty {
+                            DisclosureGroup("Earlier check-ins") {
+                                CheckInTimeline(checkIns: earlier.sorted { $0.timestamp > $1.timestamp })
+                                    .padding(.top, 8)
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .padding(16)
+                            .clinicalCard()
+                        }
                     }
 
                     FoodScoreCard(
@@ -171,40 +161,28 @@ struct TodayView: View {
                         )
                     }
 
-                    TodayReadingCard(
-                        title: "Steps today", tint: DrJayTheme.primary,
-                        value: stepCount?.formatted(), status: stepStatus, detail: stepSource.label
-                    ) {
-                        WalkingReadingIcon()
-                    }
-
-                    Fit3TodayCards(monitor: fit3Monitor, enabled: wearableEnabled)
-
-                    ExerciseTodayCard(
-                        summary: exerciseSummary,
-                        latestWearableWorkout: today?.exerciseEntries?.last(where: { $0.wearableMetrics != nil })
-                    ) {
+                    Button {
                         Haptics.tap()
                         showExerciseSheet = true
+                    } label: {
+                        Label("Log Exercise", systemImage: "figure.run")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity)
                     }
+                    .buttonStyle(.glass)
+                    .tint(DrJayTheme.primary)
+
+                    Fit3VitalsCard(monitor: fit3Monitor, enabled: wearableEnabled)
 
                     PresenceCard(summary: PresenceSummary(entries: today?.presenceEntries ?? [])) {
                         Haptics.tap()
                         showPresenceSheet = true
                     }
 
-                    if settings.surroundingsAwarenessEnabled {
-                        SurroundingsCard(
-                            weather: surroundingsWeather.snapshot,
-                            isLoading: surroundingsWeather.isLoading,
-                            statusMessage: surroundingsWeather.statusMessage,
-                            waterBonusEarnedAt: today?.surroundingsBonusEarnedAt,
-                            waterPending: (waterRemainingAtCheck ?? 0) > 0 && today?.surroundingsBonusEarnedAt == nil,
-                            foodPicks: today?.surroundingsFoodIdeas ?? [],
-                            hydration: surroundingsHydration,
-                            onRefresh: { surroundingsWeather.refresh() },
-                            onPickFood: { await DayCoordinator.shared.claimSurroundingsFoodPick(idea: $0) }
-                        )
+                    BrainDumpCard {
+                        Haptics.tap()
+                        showBrainDump = true
                     }
 
                     Button {
@@ -219,37 +197,28 @@ struct TodayView: View {
                     }
                     .buttonStyle(.glassProminent)
                     .tint(DrJayTheme.primary)
-
-                    BrainDumpCard {
-                        Haptics.tap()
-                        showBrainDump = true
-                    }
-
-                    if Calendar.current.component(.hour, from: .now) >= 22 {
-                        DailySummaryCard(result: dailySummary)
-                    }
-
-                    HStack {
-                        Label(currentStreakLabel, systemImage: "flame.fill")
-                            .foregroundStyle(DrJayTheme.roast)
-                        Spacer()
-                        Text("Best \(streakStats.longest)")
-                            .foregroundStyle(.secondary)
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .padding(16)
-                    .clinicalCard()
-
-                    if let today, !today.checkIns.isEmpty {
-                        CheckInTimeline(checkIns: today.checkIns.sorted { $0.timestamp > $1.timestamp })
-                    }
                 }
                 .padding()
-                .animation(.spring(response: 0.45, dampingFraction: 0.85), value: today?.checkIns.last?.id)
             }
             .background(DrJayTheme.canvas.ignoresSafeArea())
             .navigationTitle("Dr Jay")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    let count = streakStats.current
+                    HStack(spacing: 8) {
+                        Text("Dr Jay").font(.headline)
+                            .accessibilityAddTraits(.isHeader)
+                        Label(count.formatted(), systemImage: "flame.fill")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(DrJayTheme.roast)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(DrJayTheme.roast.opacity(0.10), in: Capsule())
+                            .accessibilityLabel("Current streak")
+                            .accessibilityValue("\(count) days")
+                    }
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     NavigationLink {
                         HistoryView()
@@ -258,7 +227,15 @@ struct TodayView: View {
                     }
                     .accessibilityLabel("History")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        Haptics.tap()
+                        showFoodIdeas = true
+                        surroundingsWeather.refresh()
+                    } label: {
+                        Image(systemName: "cloud.sun")
+                    }
+                    .accessibilityLabel("Food Ideas")
                     Button {
                         showSettings = true
                     } label: {
@@ -272,6 +249,13 @@ struct TodayView: View {
                 SettingsView(
                     settings: $settings, appearance: $appearance, theme: $theme,
                     stepSource: $stepSource, fit3Monitor: fit3Monitor
+                )
+            }
+            .sheet(isPresented: $showFoodIdeas) {
+                SurroundingsFoodIdeasSheet(
+                    weather: surroundingsWeather,
+                    foodPicks: today?.surroundingsFoodIdeas ?? [],
+                    onPickFood: { await DayCoordinator.shared.claimSurroundingsFoodPick(idea: $0) }
                 )
             }
             .sheet(isPresented: $showSleepSheet) {
@@ -338,13 +322,14 @@ struct TodayView: View {
                 presentPendingDailyReportIfNeeded()
             }
             .refreshable {
+                if wearableEnabled { fit3Monitor.syncHistory() }
                 await DayCoordinator.shared.refreshToday()
                 await refreshSteps()
             }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
                 resumeWearableConnection()
-                fit3Monitor.syncSleepOnForeground()
+                fit3Monitor.refreshHistoryIfNeeded()
                 Task {
                     await refreshSteps()
                     presentPendingDailyReportIfNeeded()
@@ -379,6 +364,45 @@ struct TodayView: View {
                 presentPendingDailyReportIfNeeded()
             }
         }
+    }
+
+    private var goalRings: some View {
+        let steps = stepCount
+        let minutes = exerciseSummary.totalMinutes
+        let bottles = today?.waterBottlesLogged ?? 0
+        let waterMl = Decimal(max(0, bottles)) * Decimal(max(0, settings.bottleSizeMl))
+        return VStack(spacing: 24) {
+            HStack(alignment: .top, spacing: 16) {
+                RingView(
+                    progress: today?.sleepProgress ?? 0,
+                    color: DrJayTheme.sleep, center: .icon("moon.zzz.fill"), title: "Sleep", subtitle: sleepSubtitle
+                )
+                RingView(
+                    progress: today?.waterProgress ?? 0,
+                    color: DrJayTheme.water, center: .text("\(waterMl.formatted()) mL"), title: "Water",
+                    subtitle: GoalCalculator.waterDetail(
+                        bottlesLogged: bottles,
+                        goal: today?.waterGoalBottles ?? settings.waterGoalBottles
+                    )
+                )
+            }
+            HStack(alignment: .top, spacing: 16) {
+                RingView(
+                    progress: Double(steps ?? 0) / Double(max(1, settings.stepGoal)),
+                    color: DrJayTheme.muted, center: .icon("figure.walk"), title: "Steps",
+                    subtitle: steps.map { "\($0.formatted()) / \(settings.stepGoal.formatted())" }
+                        ?? stepStatus ?? "Goal \(settings.stepGoal.formatted()) steps"
+                )
+                RingView(
+                    progress: Double(minutes) / Double(max(1, settings.movementGoalMinutes)),
+                    color: DrJayTheme.primary, center: .icon("figure.run"), title: "Exercise",
+                    subtitle: "\(minutes) / \(settings.movementGoalMinutes) min"
+                )
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 24)
+        .clinicalCard()
     }
 
     private var wearableReconnectDelay: Duration? {
@@ -419,7 +443,7 @@ struct TodayView: View {
     private func generateDailyReport() async {
         guard !isGeneratingReport else { return }
         isGeneratingReport = true
-        let previousCommentary = reportCommentary
+        let previousRoast = reportCommentary?.roast
         reportCommentary = nil
 
         await refreshSteps()
@@ -437,7 +461,7 @@ struct TodayView: View {
             intensity: settings.roastIntensity,
             foodRoastsEnabled: settings.foodRoastsEnabled,
             provider: commentaryModels.selectedProvider,
-            previousCommentary: previousCommentary
+            previousRoast: previousRoast
         )
         // Food can be logged/corrected while model commentary is suspended.
         // Keep current deterministic data instead of presenting stale completeness.
@@ -476,12 +500,6 @@ struct TodayView: View {
             AppLogger.report(error, operation: "Read steps for Today", logger: AppLogger.health)
             healthStepCount = nil
         }
-    }
-
-    private var currentStreakLabel: String {
-        streakStats.current > 0
-            ? "\(streakStats.current)-day streak"
-            : "Start a streak today"
     }
 
     private var sleepSubtitle: String {
@@ -524,7 +542,7 @@ struct TodayView: View {
 
 private struct DailyReportSheet: View {
     let result: DailySummaryResult?
-    let commentary: String?
+    let commentary: ReportCommentary?
     let presence: PresenceSummary
     let isGenerating: Bool
     let onRegenerate: () -> Void
@@ -544,10 +562,10 @@ private struct DailyReportSheet: View {
                                 Text(result.band.rawValue.uppercased())
                                     .font(.caption.weight(.bold))
                                     .tracking(0.7)
-                                    .foregroundStyle(bandColor(result.band))
+                                    .foregroundStyle(result.band.tint)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 6)
-                                    .background(bandColor(result.band).opacity(0.14), in: Capsule())
+                                    .background(result.band.tint.opacity(0.14), in: Capsule())
                             }
                             Text(result.isComplete ? "Complete report" : "Provisional report")
                                 .font(.subheadline.weight(.semibold))
@@ -569,7 +587,7 @@ private struct DailyReportSheet: View {
                             ForEach(result.weightBreakdown, id: \.metric) { item in
                                 WeightRow(item: item)
                             }
-                            Text("Steps and exercise minutes each earn up to half of Movement. If neither is available, the report rebalances the remaining metrics.")
+                            Text("Steps and exercise minutes each earn up to half of Movement. A goal with no data earns zero points.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -595,18 +613,12 @@ private struct DailyReportSheet: View {
                                     .foregroundStyle(.secondary)
                             }
                         } else if let commentary {
-                            Text(commentary)
-                                .font(.system(.body, design: .serif))
-                                .fixedSize(horizontal: false, vertical: true)
+                            ReportCommentaryRows(commentary: commentary)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
-                    .background(DrJayTheme.sunnyLime.opacity(0.20), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .strokeBorder(DrJayTheme.roast.opacity(0.24), lineWidth: 0.5)
-                    }
+                    .clinicalCard(fill: DrJayTheme.sunnyLime.opacity(0.20), outline: DrJayTheme.roast.opacity(0.19))
 
                     Button(action: onRegenerate) {
                         Label("Generate Again", systemImage: "arrow.clockwise")
@@ -631,13 +643,6 @@ private struct DailyReportSheet: View {
         .presentationDetents([.fraction(0.92)])
     }
 
-    private func bandColor(_ band: DailySummaryBand) -> Color {
-        switch band {
-        case .good: DrJayTheme.primary
-        case .bad: DrJayTheme.roast
-        case .ugly: DrJayTheme.ugly
-        }
-    }
 }
 
 private struct WeightRow: View {
@@ -677,46 +682,6 @@ private struct WeightRow: View {
         case .water: DrJayTheme.water
         case .movement: DrJayTheme.muted
         }
-    }
-}
-
-private struct DailySummaryCard: View {
-    let result: DailySummaryResult
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("Daily report", systemImage: "chart.bar.doc.horizontal")
-                    .font(.headline)
-                Spacer()
-                Text("\(result.score)/100")
-                    .font(.title3.bold().monospacedDigit())
-            }
-
-            if !result.isComplete {
-                Text("PROVISIONAL")
-                    .font(.caption2.bold())
-                    .tracking(0.7)
-                    .foregroundStyle(DrJayTheme.roast)
-            }
-
-            Text(result.detail)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Divider()
-
-            Text("Dr Jay")
-                .font(.caption2.weight(.semibold))
-                .tracking(0.5)
-                .textCase(.uppercase)
-                .foregroundStyle(.secondary)
-            Text(result.roast)
-                .font(.system(.subheadline, design: .serif))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .clinicalCard()
     }
 }
 
@@ -907,8 +872,6 @@ private struct CheckInTimeline: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Chart")
-                .font(.headline)
             ForEach(checkIns) { record in
                 HStack(spacing: 10) {
                     Image(systemName: record.kind == .sleep ? "moon.zzz.fill" : "drop.fill")

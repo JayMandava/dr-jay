@@ -221,10 +221,6 @@ private extension View {
     /// Same field surface as the Presence sheet.
     func ledgerField() -> some View {
         padding(16)
-            .background(DrJayTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(DrJayTheme.outline.opacity(0.7), lineWidth: 0.5)
-            }
+            .clinicalField()
     }
 }

@@ -1,25 +1,43 @@
 import SwiftUI
 
 struct RingView: View {
+    enum Center {
+        case icon(String)
+        case text(String)
+    }
+
     var progress: Double
     var color: Color
-    var icon: String
+    var center: Center
     var title: String
     var subtitle: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let fill = min(1, max(0, progress))
         VStack(spacing: 8) {
             ZStack {
                 Circle()
                     .stroke(color.opacity(0.15), lineWidth: 10)
                 Circle()
-                    .trim(from: 0, to: min(1, max(0, progress)))
+                    .trim(from: 0, to: fill)
                     .stroke(color, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .animation(.easeInOut(duration: 0.4), value: progress)
-                Image(systemName: icon)
-                    .font(.title3)
-                    .foregroundStyle(color)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: fill)
+                switch center {
+                case .icon(let name):
+                    Image(systemName: name)
+                        .font(.title3)
+                        .foregroundStyle(color)
+                        .accessibilityHidden(true)
+                case .text(let value):
+                    Text(value)
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(color)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .padding(.horizontal, 10)
+                }
             }
             .frame(width: 84, height: 84)
 
@@ -28,8 +46,10 @@ struct RingView: View {
             Text(subtitle)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -74,8 +94,8 @@ struct CounterTileView: View {
 
 #Preview {
     HStack {
-        RingView(progress: 0.75, color: DrJayTheme.sleep, icon: "moon.zzz.fill", title: "Sleep", subtitle: "6.2h / 6h")
-        RingView(progress: 0.5, color: DrJayTheme.water, icon: "drop.fill", title: "Water", subtitle: "2 / 4 bottles")
+        RingView(progress: 0.75, color: DrJayTheme.sleep, center: .icon("moon.zzz.fill"), title: "Sleep", subtitle: "6.2h / 6h")
+        RingView(progress: 0.5, color: DrJayTheme.water, center: .text("1,500 mL"), title: "Water", subtitle: "2 / 4 bottles")
     }
     .padding()
 }

@@ -29,14 +29,10 @@ struct LogExerciseSheet: View {
                         .scrollContentBackground(.hidden)
                         .padding(8)
                 }
-                .background(DrJayTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(DrJayTheme.outline.opacity(0.7), lineWidth: 0.5)
-                }
+                .clinicalField()
 
                 Label(
-                    "Optional. Only minutes written explicitly are reflected in today’s Movement score.",
+                    "Include the duration so this session counts toward your movement goal.",
                     systemImage: "text.badge.checkmark"
                 )
                 .font(.caption)

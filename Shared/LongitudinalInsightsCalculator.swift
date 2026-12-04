@@ -21,7 +21,7 @@ enum InsightDirection: Equatable, Sendable {
         case .steady: "Steady"
         case .slipping: "Slipping"
         case .buildingBaseline: "Building baseline"
-        case .context: "Optional log"
+        case .context: "Activity"
         }
     }
 
@@ -96,7 +96,9 @@ enum LongitudinalInsightsCalculator {
         logs: [DailyLog],
         period: InsightsPeriod,
         referenceDate: Date = .now,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        stepsByDay: [Date: Int] = [:],
+        stepGoal: Int = AppConfig.defaultStepGoal
     ) -> LongitudinalInsightReport {
         let today = calendar.startOfDay(for: referenceDate)
         let currentStart = calendar.date(
@@ -135,7 +137,8 @@ enum LongitudinalInsightsCalculator {
             hasComparison: hasComparison
         )
         let exerciseMetric = exerciseMetric(current: currentTracked)
-        let metrics = [sleepMetric, waterMetric, foodMetric, exerciseMetric]
+        let stepsMetric = stepsMetric(stepsByDay, goal: stepGoal, period: period, today: today, calendar: calendar)
+        let metrics = [sleepMetric, waterMetric, foodMetric, stepsMetric, exerciseMetric]
         let focus = primaryFocus(metrics: metrics.filter { $0.id != "exercise" })
         let exposures = currentTracked.compactMap(\.exposure)
 
@@ -250,6 +253,32 @@ enum LongitudinalInsightsCalculator {
         )
     }
 
+    private static func stepsMetric(
+        _ counts: [Date: Int], goal: Int, period: InsightsPeriod, today: Date, calendar: Calendar
+    ) -> InsightMetric {
+        let start = calendar.date(byAdding: .day, value: -period.rawValue, to: today) ?? today
+        let priorStart = calendar.date(byAdding: .day, value: -period.rawValue, to: start) ?? start
+        let current = counts.filter { (start..<today).contains($0.key) }.map(\.value)
+        let previous = counts.filter { (priorStart..<start).contains($0.key) }.map(\.value)
+        guard !current.isEmpty else {
+            return unavailableMetric(id: "steps", title: "Steps", detail: "No step readings in this window")
+        }
+
+        let goal = max(1, goal)
+        let met = current.filter { $0 >= goal }.count
+        let score = average(current.map { min(1, Double($0) / Double(goal)) }) * 100
+        let priorScore = average(previous.map { min(1, Double($0) / Double(goal)) }) * 100
+        return InsightMetric(
+            id: "steps",
+            title: "Steps",
+            value: "\(average(current.map(Double.init)).formatted(.number.precision(.fractionLength(0))))/day",
+            detail: "\(met) goals met · \(current.count) of \(period.rawValue) days with readings",
+            score: score,
+            direction: direction(current: score, previous: priorScore,
+                                 enabled: current.count >= minimumTrendDays && previous.count >= minimumTrendDays)
+        )
+    }
+
     private static func exerciseMetric(current: [Day]) -> InsightMetric {
         let entries = current.flatMap(\.exerciseEntries)
         guard !entries.isEmpty else {
@@ -257,7 +286,7 @@ enum LongitudinalInsightsCalculator {
                 id: "exercise",
                 title: "Exercise",
                 value: "—",
-                detail: "No optional exercise entries in this window",
+                detail: "No exercise logged in this window",
                 score: nil,
                 direction: .context
             )
@@ -266,13 +295,13 @@ enum LongitudinalInsightsCalculator {
         let summary = ExerciseAnalyzer.summary(entries: entries)
         let leadingCategory = Dictionary(grouping: entries, by: \.category)
             .max { $0.value.count < $1.value.count }?.key.label
-        let duration = summary.scoredMinutes.map { "\($0) min" } ?? "Duration unavailable"
+        let duration = summary.scoredMinutes.map { "\($0) min logged" } ?? "Duration unavailable"
         let category = leadingCategory.map { " · Most logged: \($0)" } ?? ""
         return InsightMetric(
             id: "exercise",
             title: "Exercise",
             value: "\(summary.entryCount)",
-            detail: "\(duration) across optional logs\(category)",
+            detail: duration + category,
             score: nil,
             direction: .context
         )
@@ -290,6 +319,8 @@ enum LongitudinalInsightsCalculator {
             return ("Sleep consistency", "Protect a consistent 6–9 hour sleep window.")
         case "water":
             return ("Water completion", "Close the daily bottle goal before the night check-in.")
+        case "steps":
+            return ("Step goal", "Plan time for a walk to make progress toward your step goal.")
         default:
             return ("Food quality", "Improve the next meal instead of trying to rescue the entire week.")
         }

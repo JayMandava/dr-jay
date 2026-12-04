@@ -174,14 +174,10 @@ struct BrainDumpView: View {
                         }
                 }
                 .frame(minHeight: 48, maxHeight: 120)
-                .background(DrJayTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(
-                            composerFocused ? DrJayTheme.primary : DrJayTheme.outline.opacity(0.75),
-                            lineWidth: composerFocused ? 1.25 : 0.75
-                        )
-                }
+                .clinicalField(
+                    outline: composerFocused ? DrJayTheme.primary : DrJayTheme.outline.opacity(0.5),
+                    lineWidth: composerFocused ? 1.25 : 1
+                )
 
                 Button(action: send) {
                     Image(systemName: "arrow.up")
@@ -229,11 +225,7 @@ struct BrainDumpView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(DrJayTheme.sleep.opacity(0.10), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(DrJayTheme.sleep.opacity(0.35), lineWidth: 0.5)
-        }
+        .clinicalCard(fill: DrJayTheme.sleep.opacity(0.10), outline: DrJayTheme.sleep.opacity(0.27))
     }
 
     private var privacyCover: some View {

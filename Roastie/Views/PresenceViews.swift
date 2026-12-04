@@ -182,11 +182,7 @@ struct LogPresenceSheet: View {
 private extension View {
     func presenceField() -> some View {
         padding(16)
-            .background(DrJayTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(DrJayTheme.outline.opacity(0.7), lineWidth: 0.5)
-            }
+            .clinicalField()
     }
 }
 

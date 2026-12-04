@@ -72,10 +72,10 @@ final class ExposureTests: XCTestCase {
         let result = DailySummaryCalculator.calculate(value)
         let report = await DailyReportGenerator.generate(input: value, result: result, intensity: .gentle,
             foodRoastsEnabled: false, provider: .gemma)
-        XCTAssertTrue(report.contains("incomplete"))
-        XCTAssertTrue(report.contains(exposure.detail))
-        XCTAssertTrue(report.contains(exposure.roast))
-        XCTAssertTrue(report.contains("not a medical risk score"))
+        XCTAssertTrue(report.assessment.contains("incomplete"))
+        XCTAssertEqual(report.detail?.value, exposure.detail)
+        XCTAssertEqual(report.roast, exposure.roast)
+        XCTAssertTrue(report.action.contains("not a medical risk score"))
     }
 
     func testLedgerMutationInvalidatesOnlySelectedDaysPendingAndDeliveredSummary() {
@@ -122,7 +122,7 @@ final class ExposureTests: XCTestCase {
         let previousReport = await DailyReportGenerator.generate(
             input: previousInput, result: DailySummaryCalculator.calculate(previousInput),
             intensity: .gentle, foodRoastsEnabled: false, provider: .gemma)
-        XCTAssertTrue(previousReport.contains(exposures.detail))
+        XCTAssertEqual(previousReport.detail?.value, exposures.detail)
         let emptyLedger = input()
         XCTAssertTrue(emptyLedger.exposures.isEmpty)
         // Both providers use this builder, which deliberately accepts no previous report.
@@ -130,7 +130,7 @@ final class ExposureTests: XCTestCase {
         for angle in DailyReportPrompt.ComicAngle.allCases {
             let prompt = DailyReportPrompt.variation(angle: angle)
             XCTAssertEqual(prompt, "Optional comic angle: \(angle.rawValue). Write one fresh roast sentence.")
-            XCTAssertFalse(prompt.contains(previousReport))
+            XCTAssertFalse(prompt.contains(previousReport.assessment))
             XCTAssertFalse(prompt.contains(exposures.detail))
             XCTAssertFalse(prompt.contains(exposures.roast))
             XCTAssertFalse(prompt.contains("<previous>"))

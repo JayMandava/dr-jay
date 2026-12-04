@@ -19,7 +19,8 @@ struct HistoryView: View {
                 NavigationLink {
                     InsightsView(
                         intensity: settings.roastIntensity,
-                        foodRoastsEnabled: settings.foodRoastsEnabled
+                        foodRoastsEnabled: settings.foodRoastsEnabled,
+                        stepGoal: settings.stepGoal
                     )
                 } label: {
                     Label {
@@ -37,13 +38,13 @@ struct HistoryView: View {
                 }
             }
 
-            Section("Consistency") {
+            Section("Sleep & Water Streaks") {
                 HStack(spacing: 0) {
                     metric(value: streakStats.current, label: "Current")
                     Divider()
                     metric(value: streakStats.longest, label: "Longest")
                     Divider()
-                    metric(value: streakStats.perfectDays, label: "Perfect days")
+                    metric(value: streakStats.perfectDays, label: "Goal days")
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
@@ -234,6 +235,7 @@ struct HistoryView: View {
         let bothMet = log.sleepGoalMet == true && log.waterProgress >= 1
         return Image(systemName: bothMet ? "checkmark.circle.fill" : "flame.fill")
             .foregroundStyle(bothMet ? DrJayTheme.primary : DrJayTheme.roast)
+            .accessibilityLabel(bothMet ? "Sleep and water goals met" : "Sleep or water goal incomplete")
     }
 }
 

@@ -26,7 +26,7 @@ It runs on your iPhone, and your habit data stays on it.
 
 ## What you can do
 
-- **Check in.** Log the basics, add exercise if you want, and optionally read today's steps and sleep from Apple Health.
+- **Check in.** Track sleep, water, steps, and exercise goals, and log meals. You can read steps and sleep from Apple Health or a connected Galaxy Fit3.
 - **See what the score means.** Daily Report shows what counted. If only some meals could be assessed, it shows how many and keeps the report provisional. Insights leaves partial food days out of food trends.
 - **Keep it personal.** Pick a theme and roast intensity, use widgets to log quickly, or open Brain Dump for a conversation that disappears when you close it.
 
