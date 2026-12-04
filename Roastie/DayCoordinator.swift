@@ -755,6 +755,7 @@ final class DayCoordinator {
     /// snapshot, settings, pending notifications, and any running Live
     /// Activity. Used by the "Reset App Data" action in Settings.
     func resetAllData() async {
+        ActivityMapSession.shared.clear()
         do {
             let logs = try context.fetch(FetchDescriptor<DailyLog>())
             for log in logs { context.delete(log) }

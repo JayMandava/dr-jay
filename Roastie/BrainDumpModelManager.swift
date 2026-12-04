@@ -555,6 +555,24 @@ actor GemmaBrainDumpService {
         _ = try await photoEngine(artifact: artifact, useMetal: useMetal)
     }
 
+    func interpretActivityMap(_ prompt: String, instructions: String, provider: BrainDumpModelProvider) async throws -> String {
+        guard let artifact = provider.artifact else { throw CancellationError() }
+        let engine = try await loadEngine(artifact: artifact, needsVision: false)
+        try Task.checkCancellation()
+        let usesThinking = provider == .gemmaE4B
+        let conversation = try await engine.createConversation(with: ConversationConfig(
+            systemMessage: Message(instructions, role: .system),
+            samplerConfig: try SamplerConfig(topK: 20, topP: 0.9, temperature: 0.25, seed: 19),
+            thinkingConfig: ThinkingConfig(enableThinking: usesThinking, thinkingTokenBudget: 256),
+            automaticToolCalling: false
+        ))
+        let reply = try await conversation.sendMessage(
+            Message(prompt), maxOutputTokens: 384,
+            thinkingConfig: ThinkingConfig(enableThinking: usesThinking, thinkingTokenBudget: 256)
+        )
+        return reply.toString
+    }
+
     func describeFoodPhoto(_ image: Data, instructions: String, artifact: BrainDumpModelArtifact,
                            useMetal: Bool) async throws -> (text: String, metal: Bool) {
         if useMetal, !unavailablePhotoMetal.contains(artifact) {

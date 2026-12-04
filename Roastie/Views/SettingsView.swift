@@ -177,7 +177,7 @@ struct SettingsView: View {
                 } header: {
                     Text("On-device Models")
                 } footer: {
-                    SettingsFootnote("Used for photo recognition, Brain Dump, Daily Report, and Insights. Metal is experimental and uses the same Gemma download. Photos fall back to CPU if Metal is unavailable.")
+                    SettingsFootnote("Used for photo recognition, Brain Dump, Daily Report, Insights, and Activity Map. Metal is experimental and uses the same Gemma download. Photos fall back to CPU if Metal is unavailable.")
                 }
 
                 Section {

@@ -82,7 +82,7 @@ final class HealthKitManager {
         let query = HKStatisticsCollectionQueryDescriptor(
             predicate: .quantitySample(type: stepType, predicate: samples),
             options: .cumulativeSum,
-            anchorDate: dates.upperBound,
+            anchorDate: Calendar.current.startOfDay(for: dates.upperBound),
             intervalComponents: DateComponents(day: 1)
         )
         let collection = try await query.result(for: store)

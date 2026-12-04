@@ -8,6 +8,8 @@ Dr Jay has no account system, advertising, tracking, or developer-operated analy
 
 Presence is optional. Its categories, minutes, dates, and notes persist in history and JSON backups, unlike ephemeral Brain Dump conversations. Presence summaries are descriptive, do not score relationships, and do not affect daily scores or streaks. Presence commentary uses a fixed local Gentle phrase bank; notes are not sent to a model. Entries can be deleted individually from History.
 
+Activity Map saves a snapshot of day-level goal progress and its interpretation on this device. The on-device model receives group-level goal statistics, without individual day records or free-text logs. The saved map is excluded from backups and cleared by Reset App Data.
+
 Your entries are not uploaded to the developer or sent to a remote AI service. Apple Foundation Models and the optional Gemma model process text on your device. Generated daily-report and insights commentary is not saved; sleep, water, and food feedback associated with logged entries may be saved in history.
 
 When you choose Take Photo in Log Food, Dr Jay requests camera access and uses an on-device model to suggest a description. Dr Jay holds the photo in memory during recognition. The photo is not saved to the app, Photos, or backups. The description you confirm is saved with your food log.

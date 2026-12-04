@@ -3,44 +3,6 @@ import SwiftUI
 import FoundationModels
 #endif
 
-struct BrainDumpCard: View {
-    let onOpen: () -> Void
-
-    var body: some View {
-        Button(action: onOpen) {
-            HStack(spacing: 14) {
-                Image(systemName: "brain.head.profile")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(DrJayTheme.primary)
-                    .frame(width: 42, height: 42)
-                    .background(DrJayTheme.sunnyLime.opacity(0.36), in: Circle())
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Brain Dump")
-                        .font(.headline)
-                    Text("Say it. Untangle it. Close it. Gone.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Label("Nothing is saved", systemImage: "lock.fill")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(DrJayTheme.primary)
-                }
-
-                Spacer()
-
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.tertiary)
-            }
-            .contentShape(Rectangle())
-            .padding(16)
-        }
-        .buttonStyle(.plain)
-        .clinicalCard()
-        .accessibilityHint("Opens a temporary conversation that is erased when closed")
-    }
-}
-
 struct BrainDumpView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase

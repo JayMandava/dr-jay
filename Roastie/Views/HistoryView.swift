@@ -28,7 +28,7 @@ struct HistoryView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Dr Jay Insights")
                                 .font(.headline)
-                            Text("7 and 30-day patterns, priorities, and direction")
+                            Text("Patterns and priorities over 7 or 30 days")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

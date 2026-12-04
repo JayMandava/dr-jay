@@ -53,7 +53,8 @@ struct InsightsView: View {
                         summary: PresenceSummary(entries: presenceEntries),
                         title: "Presence · \(period.label)"
                     )
-                    Text("Logged on \(Set(presenceEntries.map { $0.timestamp.dayKey }).count) days. Descriptive only—not a relationship assessment or a trend in unlogged time.")
+                    let count = Set(presenceEntries.map { $0.timestamp.dayKey }).count
+                    Text("Logged on \(count.formatted()) \(count == 1 ? "day" : "days"). The summary describes recorded time.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)

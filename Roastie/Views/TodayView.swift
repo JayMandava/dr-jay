@@ -6,6 +6,7 @@ struct TodayView: View {
     @Binding var appearance: AppAppearance
     @Binding var theme: AppTheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @Query(sort: \DailyLog.date, order: .reverse) private var logs: [DailyLog]
     @State private var surroundingsWeather = SurroundingsWeatherService()
     /// Bottles still to log when weather was last checked; in memory only.
@@ -17,6 +18,7 @@ struct TodayView: View {
     @State private var showExerciseSheet = false
     @State private var showPresenceSheet = false
     @State private var showBrainDump = false
+    @State private var showActivityMap = false
     @State private var isLoggingWater = false
     @State private var loggedFoodResult: FoodEntry?
     @State private var foodFeedback: FoodFeedback?
@@ -180,9 +182,17 @@ struct TodayView: View {
                         showPresenceSheet = true
                     }
 
-                    BrainDumpCard {
-                        Haptics.tap()
-                        showBrainDump = true
+                    let toolLayout = dynamicType.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+                    toolLayout {
+                        TodayToolCard(title: "Brain Dump", subtitle: "Nothing is saved", icon: "brain.head.profile") {
+                            Haptics.tap()
+                            showBrainDump = true
+                        }
+                        TodayToolCard(title: "Activity Map", subtitle: "Explore your history", icon: "point.3.connected.trianglepath.dotted") {
+                            Haptics.tap()
+                            showActivityMap = true
+                        }
                     }
 
                     Button {
@@ -281,6 +291,9 @@ struct TodayView: View {
                 LogExerciseSheet { description in
                     await DayCoordinator.shared.logExercise(description)
                 }
+            }
+            .sheet(isPresented: $showActivityMap) {
+                ActivityMapSheet(logs: logs, settings: settings)
             }
             .fullScreenCover(isPresented: $showBrainDump) {
                 BrainDumpView()
