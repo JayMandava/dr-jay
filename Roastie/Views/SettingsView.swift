@@ -27,6 +27,110 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("Goals") {
+                    Stepper("Water: ^[\(settings.waterGoalBottles) bottles](inflect: true)", value: $settings.waterGoalBottles, in: 1...12)
+                    Stepper("Bottle size: \(settings.bottleSizeMl) mL", value: $settings.bottleSizeMl, in: 250...1500, step: 250)
+                    Stepper("Steps: \(settings.stepGoal.formatted())", value: $settings.stepGoal, in: 500...30_000, step: 500)
+                    Stepper("Movement: \(settings.movementGoalMinutes) min", value: $settings.movementGoalMinutes, in: 5...180, step: 5)
+                }
+
+                Section {
+                    Picker("Profile", selection: $settings.dailyScoreProfile) {
+                        ForEach(DailyScoreProfile.allCases) { profile in
+                            Text(profile.label).tag(profile)
+                        }
+                    }
+
+                    scoreWeightSummary(settings.dailyScoreProfile)
+                } header: {
+                    Text("Daily score")
+                } footer: {
+                    SettingsFootnote("Available metrics are reweighted to 100%. Missing sleep or incomplete food assessment makes the report provisional.")
+                }
+
+                Section {
+                    Picker("Roast intensity", selection: $settings.roastIntensity) {
+                        ForEach(RoastIntensity.allCases) { intensity in
+                            Text(intensity.label).tag(intensity)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Toggle("Include food in roasts", isOn: $settings.foodRoastsEnabled)
+                    NavigationLink {
+                        FoodMemoriesView()
+                    } label: {
+                        Label("Food Memories", systemImage: "brain.head.profile")
+                    }
+                } header: {
+                    Text("Roasts & Food")
+                } footer: {
+                    SettingsFootnote("Food always contributes when assessed. Food Memories keeps your corrections on this device.")
+                }
+
+                Section("Check-in times") {
+                    ForEach(CheckInWindow.allCases) { window in
+                        Stepper(
+                            "\(window.label): \(formattedHour(settings.checkInHours[window] ?? window.defaultHour))",
+                            value: Binding(
+                                get: { settings.checkInHours[window] ?? window.defaultHour },
+                                set: { settings.checkInHours[window] = $0 }
+                            ),
+                            in: 0...23
+                        )
+                    }
+                }
+
+                Section("Health & Wearables") {
+                    NavigationLink {
+                        Fit3SettingsView(monitor: fit3Monitor, stepSource: $stepSource, onSelectAppleHealth: requestStepAccess)
+                    } label: {
+                        Label("Galaxy Fit3", systemImage: "applewatch")
+                    }
+                    Toggle("Read sleep from Health", isOn: Binding(
+                        get: { settings.healthKitEnabled },
+                        set: { newValue in
+                            if newValue {
+                                Task {
+                                    do {
+                                        try await HealthKitManager.shared.requestAuthorization()
+                                        settings.healthKitEnabled = true
+                                    } catch {
+                                        healthKitError = error.localizedDescription
+                                        settings.healthKitEnabled = false
+                                    }
+                                }
+                            } else {
+                                settings.healthKitEnabled = false
+                            }
+                        }
+                    ))
+
+                    if let isStepAccessConfigured {
+                        if isStepAccessConfigured {
+                            LabeledContent("Apple Health steps", value: "Connected")
+                        } else {
+                            Button("Connect Apple Health steps", action: requestStepAccess)
+                                .disabled(isRequestingStepAccess)
+                        }
+                    }
+
+                    if let healthKitError {
+                        Text(healthKitError).font(.caption).foregroundStyle(.red)
+                    }
+                }
+                .task {
+                    await refreshStepAccessState()
+                }
+
+                Section {
+                    Toggle("Surroundings Awareness", isOn: $settings.surroundingsAwarenessEnabled)
+                } header: {
+                    Text("Surroundings")
+                } footer: {
+                    SettingsFootnote("Off by default. Check Weather on Today shares your approximate location and IP address with Open-Meteo. No health logs are sent. The same area also picks food examples on your device. Details in Privacy Policy below.")
+                }
+
                 Section("Appearance") {
                     Picker("Appearance", selection: $appearance) {
                         ForEach(AppAppearance.allCases) { option in
@@ -50,133 +154,6 @@ struct SettingsView: View {
                     }
                 }
 
-                Section("Water") {
-                    Stepper("Daily goal: \(settings.waterGoalBottles) bottles", value: $settings.waterGoalBottles, in: 1...12)
-                    Stepper("Bottle size: \(settings.bottleSizeMl) ml", value: $settings.bottleSizeMl, in: 250...1500, step: 250)
-                }
-
-                Section("Daily history") {
-                    NavigationLink("Edit today’s water or sleep") {
-                        HistoryView(expandToday: true)
-                    }
-                }
-
-                Section {
-                    Toggle("Surroundings Awareness", isOn: $settings.surroundingsAwarenessEnabled)
-                } header: {
-                    Text("Surroundings")
-                } footer: {
-                    SettingsFootnote("Off by default. Check Weather on Today shares your approximate location and IP address with Open-Meteo. No health logs are sent. The same area also picks food examples on your device. Details in Privacy Policy below.")
-                }
-
-                Section("Wearable") {
-                    NavigationLink {
-                        Fit3SettingsView(monitor: fit3Monitor, stepSource: $stepSource, onSelectAppleHealth: requestStepAccess)
-                    } label: {
-                        Label("Galaxy Fit3", systemImage: "applewatch")
-                    }
-                }
-
-                Section("Apple Health") {
-                    Text("Healthy range is fixed at 6–9 hours.")
-                        .foregroundStyle(.secondary)
-                    Toggle("Read sleep from Health", isOn: Binding(
-                        get: { settings.healthKitEnabled },
-                        set: { newValue in
-                            if newValue {
-                                Task {
-                                    do {
-                                        try await HealthKitManager.shared.requestAuthorization()
-                                        settings.healthKitEnabled = true
-                                    } catch {
-                                        healthKitError = error.localizedDescription
-                                        settings.healthKitEnabled = false
-                                    }
-                                }
-                            } else {
-                                settings.healthKitEnabled = false
-                            }
-                        }
-                    ))
-
-                    if let isStepAccessConfigured {
-                        if isStepAccessConfigured {
-                            LabeledContent("Step data", value: "Connected")
-                        } else {
-                            Button {
-                                requestStepAccess()
-                            } label: {
-                                HStack {
-                                    Text("Step data")
-                                    Spacer()
-                                    Text("Not Connected")
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .disabled(isRequestingStepAccess)
-                        }
-                    }
-
-                    if let healthKitError {
-                        Text(healthKitError).font(.caption).foregroundStyle(.red)
-                    }
-                }
-                .task {
-                    await refreshStepAccessState()
-                }
-
-                Section("Check-in times") {
-                    ForEach(CheckInWindow.allCases) { window in
-                        Stepper(
-                            "\(window.label): \(formattedHour(settings.checkInHours[window] ?? window.defaultHour))",
-                            value: Binding(
-                                get: { settings.checkInHours[window] ?? window.defaultHour },
-                                set: { settings.checkInHours[window] = $0 }
-                            ),
-                            in: 0...23
-                        )
-                    }
-                }
-
-                Section {
-                    Picker("Tone", selection: $settings.roastIntensity) {
-                        ForEach(RoastIntensity.allCases) { intensity in
-                            Text(intensity.label).tag(intensity)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                } header: {
-                    Text("Roast intensity")
-                } footer: {
-                    SettingsFootnote("Gentle implies. Playful teases. Spicy lands a short, unsparing punchline.")
-                }
-
-                Section {
-                    Toggle("Include food in roasts", isOn: $settings.foodRoastsEnabled)
-                } header: {
-                    Text("Food feedback")
-                } footer: {
-                    SettingsFootnote("Food classifications are on-device estimates. When this is off, food still contributes to the score but receives no roast. Dr Jay never comments on calories, body, or weight.")
-                }
-
-                Section {
-                    Picker("Profile", selection: $settings.dailyScoreProfile) {
-                        ForEach(DailyScoreProfile.allCases) { profile in
-                            Text(profile.label).tag(profile)
-                        }
-                    }
-
-                    Text(settings.dailyScoreProfile.detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    scoreWeightSummary(settings.dailyScoreProfile)
-                } header: {
-                    Text("Daily score")
-                } footer: {
-                    SettingsFootnote("Missing metrics are shown as unavailable and the remaining weights are rebalanced. Reports without sleep or food are marked provisional.")
-                }
-
                 Section {
                     Picker(
                         "On-device model",
@@ -197,16 +174,6 @@ struct SettingsView: View {
                     Text("On-device Models")
                 } footer: {
                     SettingsFootnote("Used for photo recognition, Brain Dump, Daily Report, and Insights. Metal is experimental and uses the same Gemma download. Photos fall back to CPU if Metal is unavailable.")
-                }
-
-                Section {
-                    NavigationLink {
-                        FoodMemoriesView()
-                    } label: {
-                        Label("Food Memories", systemImage: "brain.head.profile")
-                    }
-                } footer: {
-                    SettingsFootnote("Corrections teach Dr Jay how to classify the same food next time. Everything stays on device.")
                 }
 
                 Section {
@@ -264,40 +231,6 @@ struct SettingsView: View {
                 }
 
                 Section("About") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label("Dr Jay", systemImage: "stethoscope")
-                            .font(.headline)
-                        Text("Sleep, water, food, optional exercise, caffeine, sugary items, and a lightweight step check—with clinical honesty and an unhealthy amount of sarcasm.")
-                            .foregroundStyle(.secondary)
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label("Private by design", systemImage: "lock.shield")
-                            .font(.headline)
-                        Text("Roasts, food analysis, exercise and Presence logs, and learned corrections stay on device. Health access is read-only. Today's step count is displayed but never stored or exported.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    aboutDetail(
-                        "Food score",
-                        detail: "Good 80–100 · Bad 60–79 · Ugly 0–59"
-                    )
-
-                    aboutDetail(
-                        "Daily report",
-                        detail: "\(settings.dailyScoreProfile.label) · \(weightSummary(settings.dailyScoreProfile))"
-                    )
-
-                    aboutDetail(
-                        "Presence",
-                        detail: "Optional solo and together time · Always Gentle · No score or streak"
-                    )
-
-                    Text("Generate a full report anytime from Today. The score uses fixed arithmetic; score commentary uses the on-device model. Presence uses a fixed local Gentle phrase bank and never changes the score.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
                     LabeledContent("Version", value: appVersion)
                     NavigationLink("Privacy Policy") {
                         LegalDocumentView(title: "Privacy Policy", resource: "PRIVACY", fileExtension: "md")
@@ -486,28 +419,11 @@ struct SettingsView: View {
         return "\(version) (\(build))"
     }
 
-    private func aboutDetail(_ title: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.subheadline.weight(.medium))
-            Text(detail)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
     private func scoreWeightSummary(_ profile: DailyScoreProfile) -> some View {
-        Text(weightSummary(profile))
+        let weights = profile.weights
+        return Text("Sleep \(percent(weights.sleep)) · Water \(percent(weights.water)) · Food \(percent(weights.food)) · Movement \(percent(weights.movement))")
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
-    }
-
-    private func weightSummary(_ profile: DailyScoreProfile) -> String {
-        let weights = profile.weights
-        return "Sleep \(percent(weights.sleep)) · Water \(percent(weights.water)) · Food \(percent(weights.food)) · Movement \(percent(weights.movement))"
     }
 
     private func percent(_ value: Double) -> String {

@@ -31,9 +31,9 @@ enum ExerciseAnalyzer {
         )
     }
 
-    static func score(minutes: Int?) -> Double? {
+    static func score(minutes: Int?, goalMinutes: Int = AppConfig.defaultMovementGoalMinutes) -> Double? {
         guard let minutes, minutes > 0 else { return nil }
-        return min(100, Double(minutes) / 30 * 100)
+        return min(100, Double(minutes) / Double(max(1, goalMinutes)) * 100)
     }
 
     private static func explicitDurationMinutes(in text: String) -> Int? {

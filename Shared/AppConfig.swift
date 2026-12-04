@@ -72,6 +72,8 @@ enum AppConfig {
     static let sleepGoalHours: Double = 6.0
     /// Above this, you're oversleeping — that gets roasted too, same as undersleeping.
     static let sleepGoalMaxHours: Double = 9.0
+    static let defaultStepGoal = 8_000
+    static let defaultMovementGoalMinutes = 30
 
     /// Records "now" as the install date on first call only; every later
     /// call is a no-op and returns the original date. Call this on every

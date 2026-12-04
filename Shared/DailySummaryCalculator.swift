@@ -10,6 +10,8 @@ struct DailySummaryInput: Equatable, Sendable {
     let exerciseEntryCount: Int
     var exposures: ExposureSummary = ExposureSummary()
     var foodCoverage: FoodScoreAggregate? = nil
+    var stepGoal = AppConfig.defaultStepGoal
+    var movementGoalMinutes = AppConfig.defaultMovementGoalMinutes
 }
 
 struct DailySummaryResult: Equatable, Sendable {
@@ -52,10 +54,6 @@ enum DailySummaryBand: String, Equatable, Sendable {
 }
 
 enum DailySummaryCalculator {
-    // Movement's contribution follows the selected profile. Eight thousand is a soft
-    // normalization ceiling, not a stored goal or medical recommendation.
-    private static let stepReference = 8_000.0
-
     static func calculate(
         _ input: DailySummaryInput,
         intensity: RoastIntensity = .gentle,
@@ -78,10 +76,11 @@ enum DailySummaryCalculator {
         }
 
         let stepScore = input.steps.map {
-            min(1, Double(max(0, $0)) / stepReference) * 100
+            min(1, Double(max(0, $0)) / Double(max(1, input.stepGoal))) * 100
         }
-        let exerciseScore = ExerciseAnalyzer.score(minutes: input.exerciseMinutes)
-        if let movementScore = [stepScore, exerciseScore].compactMap({ $0 }).max() {
+        let exerciseScore = ExerciseAnalyzer.score(minutes: input.exerciseMinutes, goalMinutes: input.movementGoalMinutes)
+        if stepScore != nil || exerciseScore != nil {
+            let movementScore = ((stepScore ?? 0) + (exerciseScore ?? 0)) / 2
             weightedScores.append((.movement, movementScore, weights.movement))
         }
 

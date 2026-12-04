@@ -44,6 +44,7 @@ enum RoastIntensity: String, Codable, CaseIterable, Identifiable, Sendable {
 enum DailyScoreProfile: String, Codable, CaseIterable, Identifiable, Sendable {
     case balanced
     case sleepFocus
+    case foodFocus
     case movementFocus
 
     var id: Self { self }
@@ -52,15 +53,8 @@ enum DailyScoreProfile: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .balanced: "Balanced"
         case .sleepFocus: "Sleep Focus"
+        case .foodFocus: "Food Focus"
         case .movementFocus: "Movement Focus"
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .balanced: "Sleep, water, and food share the day; movement remains meaningful without dominating it."
-        case .sleepFocus: "Sleep leads the score, with water, food, and movement providing context."
-        case .movementFocus: "Steps or explicitly logged exercise carry more weight while other habits still count."
         }
     }
 
@@ -70,6 +64,8 @@ enum DailyScoreProfile: String, Codable, CaseIterable, Identifiable, Sendable {
             DailyScoreWeights(sleep: 0.30, water: 0.30, food: 0.30, movement: 0.10)
         case .sleepFocus:
             DailyScoreWeights(sleep: 0.45, water: 0.25, food: 0.20, movement: 0.10)
+        case .foodFocus:
+            DailyScoreWeights(sleep: 0.20, water: 0.25, food: 0.45, movement: 0.10)
         case .movementFocus:
             DailyScoreWeights(sleep: 0.25, water: 0.20, food: 0.20, movement: 0.35)
         }
@@ -390,6 +386,8 @@ struct TodaySnapshot: Codable, Sendable {
 struct AppSettings: Codable, Sendable {
     var waterGoalBottles: Int
     var bottleSizeMl: Int
+    var stepGoal: Int
+    var movementGoalMinutes: Int
     var checkInHours: [CheckInWindow: Int]
     var roastIntensity: RoastIntensity
     var foodRoastsEnabled: Bool
@@ -401,6 +399,8 @@ struct AppSettings: Codable, Sendable {
     init(
         waterGoalBottles: Int = 4,
         bottleSizeMl: Int = 750,
+        stepGoal: Int = AppConfig.defaultStepGoal,
+        movementGoalMinutes: Int = AppConfig.defaultMovementGoalMinutes,
         checkInHours: [CheckInWindow: Int] = [
             .morning: CheckInWindow.morning.defaultHour,
             .afternoon: CheckInWindow.afternoon.defaultHour,
@@ -415,6 +415,8 @@ struct AppSettings: Codable, Sendable {
     ) {
         self.waterGoalBottles = waterGoalBottles
         self.bottleSizeMl = bottleSizeMl
+        self.stepGoal = stepGoal
+        self.movementGoalMinutes = movementGoalMinutes
         self.checkInHours = checkInHours
         self.roastIntensity = roastIntensity
         self.foodRoastsEnabled = foodRoastsEnabled
@@ -426,6 +428,7 @@ struct AppSettings: Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case waterGoalBottles, bottleSizeMl, checkInHours, roastIntensity
+        case stepGoal, movementGoalMinutes
         case foodRoastsEnabled, dailyScoreProfile, healthKitEnabled, onboardingComplete
         case surroundingsAwarenessEnabled
     }
@@ -435,6 +438,8 @@ struct AppSettings: Codable, Sendable {
         self.init(
             waterGoalBottles: try container.decodeIfPresent(Int.self, forKey: .waterGoalBottles) ?? 4,
             bottleSizeMl: try container.decodeIfPresent(Int.self, forKey: .bottleSizeMl) ?? 750,
+            stepGoal: try container.decodeIfPresent(Int.self, forKey: .stepGoal) ?? AppConfig.defaultStepGoal,
+            movementGoalMinutes: try container.decodeIfPresent(Int.self, forKey: .movementGoalMinutes) ?? AppConfig.defaultMovementGoalMinutes,
             checkInHours: try container.decodeIfPresent([CheckInWindow: Int].self, forKey: .checkInHours) ?? [
                 .morning: CheckInWindow.morning.defaultHour,
                 .afternoon: CheckInWindow.afternoon.defaultHour,

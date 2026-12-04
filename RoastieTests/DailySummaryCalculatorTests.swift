@@ -11,12 +11,12 @@ final class DailySummaryCalculatorTests: XCTestCase {
             steps: 4_000
         ))
 
-        XCTAssertEqual(result.score, 82)
+        XCTAssertEqual(result.score, 79)
         XCTAssertTrue(result.isComplete)
         XCTAssertEqual(result.profile, .balanced)
     }
 
-    func testMissingStepsAreExcludedAndRemainingWeightsRebalance() {
+    func testMissingMovementInputsRebalanceTheRemainingWeights() {
         let withoutSteps = DailySummaryCalculator.calculate(input(
             sleep: 7,
             water: 4,
@@ -33,14 +33,14 @@ final class DailySummaryCalculatorTests: XCTestCase {
         ))
 
         XCTAssertEqual(withoutSteps.score, 93)
-        XCTAssertEqual(withFullSteps.score, 94)
+        XCTAssertEqual(withFullSteps.score, 89)
         let movement = withoutSteps.weightBreakdown.first { $0.metric == .movement }
         XCTAssertNil(movement?.effectiveWeight)
         let food = withoutSteps.weightBreakdown.first { $0.metric == .food }
         XCTAssertEqual(food?.effectiveWeight ?? 0, 1.0 / 3.0, accuracy: 0.001)
     }
 
-    func testBalancedMovementCanMoveScoreByAtMostTenPoints() {
+    func testStepsAloneCanAddAtMostFivePointsOnBalanced() {
         let noSteps = DailySummaryCalculator.calculate(input(
             sleep: 7,
             water: 4,
@@ -56,10 +56,10 @@ final class DailySummaryCalculatorTests: XCTestCase {
             steps: 8_000
         ))
 
-        XCTAssertEqual(fullSteps.score - noSteps.score, 10)
+        XCTAssertEqual(fullSteps.score - noSteps.score, 5)
     }
 
-    func testExerciseCanSupplyMovementWithoutSteps() {
+    func testExerciseAloneEarnsHalfOfMovement() {
         let result = DailySummaryCalculator.calculate(input(
             sleep: 7,
             water: 4,
@@ -70,11 +70,11 @@ final class DailySummaryCalculatorTests: XCTestCase {
             exerciseEntries: 1
         ))
 
-        XCTAssertEqual(result.score, 100)
+        XCTAssertEqual(result.score, 95)
         XCTAssertTrue(result.detail.contains("Exercise 30m"))
     }
 
-    func testExerciseAndStepsAreNotDoubleCounted() {
+    func testExerciseAndStepsEachEarnHalfOfMovement() {
         let stepsOnly = DailySummaryCalculator.calculate(input(
             sleep: 7, water: 4, goal: 4, food: 100, steps: 8_000
         ))
@@ -88,7 +88,18 @@ final class DailySummaryCalculatorTests: XCTestCase {
             exerciseEntries: 1
         ))
 
-        XCTAssertEqual(both.score, stepsOnly.score)
+        XCTAssertEqual(stepsOnly.score, 95)
+        XCTAssertEqual(both.score, 100)
+    }
+
+    func testMovementAveragesThePercentagesOfTheCustomGoals() {
+        var day = input(sleep: 7, water: 4, goal: 4, food: 100, steps: 8_000, exerciseMinutes: 30)
+        day.stepGoal = 16_000
+        day.movementGoalMinutes = 120
+        XCTAssertEqual(DailySummaryCalculator.calculate(day).score, 94)
+
+        day.movementGoalMinutes = 50
+        XCTAssertEqual(DailySummaryCalculator.calculate(day).score, 96)
     }
 
     func testMissingCoreMetricMakesReportIncomplete() {
@@ -127,12 +138,20 @@ final class DailySummaryCalculatorTests: XCTestCase {
             profile: .movementFocus
         )
         let fullMovement = DailySummaryCalculator.calculate(
-            input(sleep: 7, water: 4, goal: 4, food: 100, steps: 8_000),
+            input(sleep: 7, water: 4, goal: 4, food: 100, steps: 8_000, exerciseMinutes: 30),
             profile: .movementFocus
         )
 
         XCTAssertEqual(noMovement.score, 65)
         XCTAssertEqual(fullMovement.score, 100)
+    }
+
+    func testFoodFocusGivesFoodFortyFivePercent() {
+        let day = input(sleep: 7, water: 4, goal: 4, food: 20, steps: 8_000, exerciseMinutes: 30)
+        let result = DailySummaryCalculator.calculate(day, profile: .foodFocus)
+
+        XCTAssertEqual(result.score, 64)
+        XCTAssertEqual(result.weightBreakdown.first { $0.metric == .food }?.configuredWeight, 0.45)
     }
 
     func testFoodRoastOptOutUsesMetricNeutralFallback() {
@@ -154,7 +173,7 @@ final class DailySummaryCalculatorTests: XCTestCase {
             unresolvedEntryIDs: [UUID()]
         )
         let result = DailySummaryCalculator.calculate(value)
-        XCTAssertEqual(result.score, 88)
+        XCTAssertEqual(result.score, 83)
         XCTAssertFalse(result.isComplete)
         XCTAssertTrue(result.detail.contains("partial estimate"))
         XCTAssertTrue(result.detail.contains("2 of 3 entries assessed"))

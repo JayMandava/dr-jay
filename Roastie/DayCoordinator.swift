@@ -958,7 +958,9 @@ final class DayCoordinator {
             exerciseMinutes: ExerciseAnalyzer.summary(entries: log.exerciseEntries ?? []).scoredMinutes,
             exerciseEntryCount: (log.exerciseEntries ?? []).count,
             exposures: ExposureSummary(entries: log.exposureEntries ?? []),
-            foodCoverage: log.foodScoreAggregate
+            foodCoverage: log.foodScoreAggregate,
+            stepGoal: settings.stepGoal,
+            movementGoalMinutes: settings.movementGoalMinutes
         )
         await NotificationManager.rescheduleAll(
             settings: settings,

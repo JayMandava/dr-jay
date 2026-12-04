@@ -410,7 +410,9 @@ struct TodayView: View {
             exerciseMinutes: exerciseSummary.scoredMinutes,
             exerciseEntryCount: exerciseSummary.entryCount,
             exposures: ExposureSummary(entries: today?.exposureEntries ?? []),
-            foodCoverage: today?.foodScoreAggregate
+            foodCoverage: today?.foodScoreAggregate,
+            stepGoal: settings.stepGoal,
+            movementGoalMinutes: settings.movementGoalMinutes
         )
     }
 
@@ -567,7 +569,7 @@ private struct DailyReportSheet: View {
                             ForEach(result.weightBreakdown, id: \.metric) { item in
                                 WeightRow(item: item)
                             }
-                            Text("Available metrics are rebalanced to 100%. Movement uses whichever scores higher, steps from your selected source or logged exercise.")
+                            Text("Steps and exercise minutes each earn up to half of Movement. If neither is available, the report rebalances the remaining metrics.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

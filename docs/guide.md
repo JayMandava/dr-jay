@@ -84,6 +84,7 @@ The overall score is deterministic. Choose a profile in Settings:
 | --- | ---: | ---: | ---: | ---: |
 | Balanced (default) | 30% | 30% | 30% | 10% |
 | Sleep Focus | 45% | 25% | 20% | 10% |
+| Food Focus | 20% | 25% | 45% | 10% |
 | Movement Focus | 25% | 20% | 20% | 35% |
 
 These are product preferences, not validated medical weightings. Each component
@@ -94,13 +95,14 @@ is calculated as follows:
   and reduced above 9.
 - **Water** — progress toward the complete daily bottle goal, capped at
   full credit.
-- **Movement** — uses the higher of Health steps (normalized up to a soft
-  8,000-step ceiling) or explicitly logged exercise minutes (normalized up to
-  30 minutes). The two are never added together, preventing double-counting.
-  These are scoring references, not medical targets.
+- **Movement** — steps and movement minutes each earn half, based on progress
+  toward their own daily goal. Each half caps at its goal. Steps use the selected
+  source. Movement minutes include logged exercise durations and imported
+  workouts. The goals default to 8,000 steps and 30 minutes and are editable in
+  Settings → Goals. If only one input is available, it can still earn its half.
 
 Missing metrics are excluded and the available weights are proportionally
-normalized, so unavailable steps or exercise never lower the score. Missing
+normalized. Movement is excluded when both inputs are unavailable. Missing
 sleep or food and partially assessed food days keep the report provisional.
 Food trends in Insights compare only fully assessed days. The report
 shows configured and effective weights so this rebalancing is visible. Overall scores use

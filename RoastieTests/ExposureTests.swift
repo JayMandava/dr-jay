@@ -306,7 +306,7 @@ final class ExposureTests: XCTestCase {
 
     private func input(_ exposures: ExposureSummary = ExposureSummary(), complete: Bool = true) -> DailySummaryInput {
         DailySummaryInput(sleepHours: complete ? 7 : nil, waterBottlesLogged: 4, waterGoalBottles: 4,
-                          foodScore: complete ? 100 : nil, steps: 8000, exerciseMinutes: nil,
-                          exerciseEntryCount: 0, exposures: exposures)
+                          foodScore: complete ? 100 : nil, steps: 8000, exerciseMinutes: complete ? 30 : nil,
+                          exerciseEntryCount: complete ? 1 : 0, exposures: exposures)
     }
 }
