@@ -4,6 +4,45 @@ import XCTest
 final class ActivityMapTests: XCTestCase {
     private let date = Date(timeIntervalSince1970: 1_800_000_000)
 
+    func testPersonalBaselineRequiresTwoComparableSlots() {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: date)
+        let baseline = (1...6).map { offset in
+            let day = calendar.date(byAdding: .day, value: -offset, to: today)!
+            let reading = WearableDaySummary.Reading(time: day, value: 65)
+            return AdvancedAnalysis.Day(date: day, goals: [:], wearable: .init(heartRateSlots: [0: reading, 1: reading]))
+        }
+        let changed = WearableDaySummary.Reading(time: today, value: 77)
+        let quiet = AdvancedAnalysis.Day(date: today, goals: [:], wearable: .init(heartRateSlots: [0: changed]))
+        let repeated = AdvancedAnalysis.Day(date: today, goals: [:], wearable: .init(heartRateSlots: [0: changed, 1: changed]))
+        XCTAssertTrue(AdvancedAnalysis.build(baseline + [quiet], now: today).changes.isEmpty)
+        XCTAssertEqual(AdvancedAnalysis.build(baseline + [repeated], now: today).changes.first?.slots, 2)
+    }
+
+    func testChecklistDateChangesAtLocalNoon() {
+        let calendar = Calendar.current
+        let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date)!
+        let previous = calendar.date(byAdding: .day, value: -1, to: noon)
+        XCTAssertEqual(ImprovementChecklist.start(for: noon.addingTimeInterval(-1)), previous)
+        XCTAssertEqual(ImprovementChecklist.start(for: noon), noon)
+    }
+
+    func testMovementPairsWithFollowingMorningAndRequiresCoverage() {
+        let calendar = Calendar.current
+        let now = calendar.startOfDay(for: date)
+        let readings = (1...11).map { offset in
+            let day = calendar.date(byAdding: .day, value: -offset, to: now)!
+            let pulse = WearableDaySummary.Reading(time: day, value: offset.isMultiple(of: 2) ? 75 : 65)
+            return AdvancedAnalysis.Day(date: day, goals: [.exercise: offset.isMultiple(of: 2) ? 1 : 0.5],
+                                        wearable: .init(heartRateSlots: [0: pulse, 1: pulse]))
+        }
+        let association = AdvancedAnalysis.build(readings, now: now).associations.first
+        XCTAssertEqual(association?.goal, .exercise)
+        XCTAssertEqual(association?.met, 65)
+        XCTAssertEqual(association?.missed, 75)
+        XCTAssertTrue(AdvancedAnalysis.build(Array(readings.dropLast()), now: now).associations.isEmpty)
+    }
+
     func testProjectionPreservesDatesAndPlacesSimilarDaysCloser() {
         let first = ActivityMapDay(date: date, progress: [.sleep: 1, .water: 1, .steps: 0.2])
         let second = ActivityMapDay(date: date.addingTimeInterval(86_400), progress: [.sleep: 1, .water: 1, .steps: 0.25])

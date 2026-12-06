@@ -334,7 +334,7 @@ private enum BrainDumpResponder {
             switch provider {
             case .apple:
                 generated = await generateWithApple(conversation: conversation)
-            case .gemma, .gemmaE4B:
+            case .gemma, .gemmaE4B, .medGemma:
                 generated = await generateWithGemma(conversation: conversation, provider: provider)
             }
             if let generated,

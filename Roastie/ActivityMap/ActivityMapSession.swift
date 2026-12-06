@@ -13,6 +13,38 @@ final class ActivityMapSession {
     private(set) var status: String?
     @ObservationIgnored private var generation: Task<Void, Never>?
 
+    static func analysis(logs: [DailyLog], settings: AppSettings, now: Date = .now) async -> AdvancedAnalysis {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: now)
+        let source = DailyStepSource.selected
+        let start = logs.map(\.date).min()?.startOfDay ?? today
+        let archived = Fit3History.archivedSteps(in: logs, calendar: calendar)
+        let recent = await stepCounts(source: source, start: start, now: now)
+        var steps = source == .wearable ? recent.merging(archived) { _, saved in saved } : recent
+        var days: [AdvancedAnalysis.Day] = []
+        for log in logs where log.date <= now {
+            let date = calendar.startOfDay(for: log.date)
+            var goals = day(for: log, settings: settings, calendar: calendar)?.progress ?? [:]
+            if log.waterBottlesLogged == 0 && !log.checkIns.contains(where: { $0.kind == .water }) {
+                goals.removeValue(forKey: .water)
+            }
+            if let count = steps.removeValue(forKey: date) {
+                goals[.steps] = min(1, Double(max(0, count)) / Double(max(1, settings.stepGoal)))
+            }
+            if !goals.isEmpty || log.wearableSummary != nil {
+                days.append(.init(date: date, goals: goals, wearable: log.wearableSummary))
+            }
+        }
+        for (date, count) in steps where date <= today {
+            days.append(.init(date: date, goals: [.steps: min(1, Double(max(0, count)) / Double(max(1, settings.stepGoal)))],
+                              wearable: nil))
+        }
+        let snapshot = days
+        return await Task.detached(priority: .utility) {
+            AdvancedAnalysis.build(snapshot, now: now, calendar: calendar)
+        }.value
+    }
+
     func open(logs: [DailyLog], settings: AppSettings) {
         guard saved == nil, !isGenerating else { return }
         if let data = try? Data(contentsOf: Self.file),
@@ -25,15 +57,16 @@ final class ActivityMapSession {
 
     func generate(logs: [DailyLog], settings: AppSettings) {
         guard !isGenerating else { return }
-        let models = BrainDumpModelManager.shared
-        let requested = models.selectedProvider
-        let selected = models.availableProviders.contains(requested) ? requested : nil
+        let selected = AdvancedPreferences.provider(for: AdvancedPreferences.insightsModel)
         let calendar = Calendar.current
         let now = Date.now
         let days = logs.filter { $0.date <= now }.compactMap { Self.day(for: $0, settings: settings, calendar: calendar) }
         let start = logs.filter { $0.date <= now }.map(\.date).min().map { calendar.startOfDay(for: $0) }
             ?? calendar.startOfDay(for: AppConfig.installDate ?? now)
         let source = DailyStepSource.selected
+        let archivedSteps = source == .wearable
+            ? Fit3History.archivedSteps(in: logs, calendar: calendar).filter { $0.key <= now }
+            : [:]
         let stepGoal = max(1, settings.stepGoal)
         status = nil
         isGenerating = true
@@ -44,7 +77,8 @@ final class ActivityMapSession {
                     generation = nil
                 }
             }
-            let counts = await Self.stepCounts(source: source, start: start, now: now)
+            let recentSteps = await Self.stepCounts(source: source, start: start, now: now)
+            let counts = recentSteps.merging(archivedSteps) { _, archived in archived }
             guard !Task.isCancelled else { return }
             var merged = Dictionary(days.map { ($0.date, $0.progress) }, uniquingKeysWith: { _, newer in newer })
             for (date, count) in counts {

@@ -55,6 +55,7 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
 
     @ObservationIgnored private var accessory: Fit3AccessorySession?
     @ObservationIgnored private var lastHistoryRequest: Date?
+    @ObservationIgnored private var lastArchivedHeartRateSlot: Date?
     static let historyRefreshInterval: TimeInterval = 120
     private(set) var historyBand: UUID?
 
@@ -242,6 +243,7 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
                 var updated = history
                 let hasRecentReadings = updated.merge(records, now: now)
                 try updated.save(for: bandID)
+                try DayCoordinator.shared.archiveWearableReadings(records, now: now)
                 history = updated
                 if DailyStepSource.selected == .wearable, updated.steps(on: now) != previousSteps {
                     Task { await DayCoordinator.shared.refreshDailySummary() }
@@ -307,7 +309,21 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
             reading = nil
             return
         }
-        reading = Reading(bpm: bpm, receivedAt: .now)
+        let now = Date.now
+        reading = Reading(bpm: bpm, receivedAt: now)
+        archiveLiveHeartRate(bpm, at: now)
+    }
+
+    private func archiveLiveHeartRate(_ bpm: Int, at now: Date) {
+        guard let hour = Calendar.current.dateInterval(of: .hour, for: now) else { return }
+        let slot = now.timeIntervalSince(hour.start) < 1800 ? hour.start : hour.start.addingTimeInterval(1800)
+        guard slot != lastArchivedHeartRateSlot else { return }
+        lastArchivedHeartRateSlot = slot
+        do {
+            try DayCoordinator.shared.archiveWearableReadings([.heartRate(time: now, bpm: bpm)], now: now)
+        } catch {
+            AppLogger.report(error, operation: "Archive live Fit3 heart rate", logger: AppLogger.persistence)
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
@@ -356,6 +372,7 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
 
     func eraseHistory() throws {
         stop()
+        lastArchivedHeartRateSlot = nil
         try Fit3History.erase()
         history = Fit3History()
         historyBand = nil
@@ -370,6 +387,7 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
             history = try Fit3History.load(for: band)
             importWater()
             importWorkouts()
+            try DayCoordinator.shared.archiveWearableReadings(history.records)
         } catch {
             AppLogger.report(error, operation: "Load Fit3 history", logger: AppLogger.persistence)
         }

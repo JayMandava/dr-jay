@@ -179,6 +179,96 @@ enum FoodScoreBand: String, Codable, Equatable, Sendable {
     }
 }
 
+struct WearableDaySummary: Codable, Equatable, Sendable {
+    enum StressPeriod: Int, CaseIterable {
+        case morning, afternoon, night
+
+        init(hour: Int) {
+            switch hour {
+            case 6..<12: self = .morning
+            case 12..<18: self = .afternoon
+            default: self = .night
+            }
+        }
+    }
+
+    struct Reading: Codable, Equatable, Sendable {
+        let time: Date
+        let value: Int
+
+        func updated(with incoming: Self?) -> Self {
+            guard let incoming, incoming.time >= time else { return self }
+            return incoming
+        }
+    }
+
+    var stepIntervals: [String: Int]?
+    var waterEntries: [String: Int]?
+    var heartRate: Reading?
+    var bloodOxygen: Reading?
+    var stress: Reading?
+    var heartRateSlots: [Int: Reading]?
+    var bloodOxygenSlots: [Int: Reading]?
+    var stressSlots: [Int: Reading]?
+
+    var steps: Int? { Self.total(stepIntervals) }
+    var waterGlasses: Int? { Self.total(waterEntries) }
+    var heartRateReadings: [Int: Reading] { Self.withLegacy(heartRateSlots, reading: heartRate, slot: Self.halfHourSlot) }
+    var bloodOxygenReadings: [Int: Reading] { Self.withLegacy(bloodOxygenSlots, reading: bloodOxygen, slot: Self.halfHourSlot) }
+    var stressReadings: [Int: Reading] { Self.withLegacy(stressSlots, reading: stress, slot: Self.stressSlot) }
+
+    static func halfHourSlot(at time: Date) -> Int {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: time)
+        return (parts.hour ?? 0) * 2 + (parts.minute ?? 0) / 30
+    }
+
+    static func stressSlot(at time: Date) -> Int {
+        StressPeriod(hour: Calendar.current.component(.hour, from: time)).rawValue
+    }
+
+    mutating func record(_ reading: Reading, in slots: WritableKeyPath<Self, [Int: Reading]?>, slot: Int) {
+        if self[keyPath: slots] == nil { self[keyPath: slots] = [:] }
+        let previous = self[keyPath: slots]?[slot]
+        self[keyPath: slots]?[slot] = previous?.updated(with: reading) ?? reading
+    }
+
+    func merging(_ incoming: Self) -> Self {
+        Self(
+            stepIntervals: Self.mergeEntries(stepIntervals, incoming.stepIntervals),
+            waterEntries: Self.mergeEntries(waterEntries, incoming.waterEntries),
+            heartRateSlots: Self.mergeReadings(heartRateReadings, incoming.heartRateReadings),
+            bloodOxygenSlots: Self.mergeReadings(bloodOxygenReadings, incoming.bloodOxygenReadings),
+            stressSlots: Self.mergeReadings(stressReadings, incoming.stressReadings)
+        )
+    }
+
+    private static func withLegacy(_ slots: [Int: Reading]?, reading: Reading?, slot: (Date) -> Int) -> [Int: Reading] {
+        var readings = slots ?? [:]
+        if let reading {
+            let key = slot(reading.time)
+            readings[key] = readings[key]?.updated(with: reading) ?? reading
+        }
+        return readings
+    }
+
+    private static func mergeReadings(_ stored: [Int: Reading], _ incoming: [Int: Reading]) -> [Int: Reading]? {
+        let merged = stored.merging(incoming) { $0.updated(with: $1) }
+        return merged.isEmpty ? nil : merged
+    }
+
+    private static func mergeEntries(_ stored: [String: Int]?, _ incoming: [String: Int]?) -> [String: Int]? {
+        guard let stored, let incoming else { return stored ?? incoming }
+        return stored.merging(incoming) { _, new in new }
+    }
+
+    private static func total(_ entries: [String: Int]?) -> Int? {
+        entries?.values.reduce(0) { total, value in
+            let (sum, overflow) = total.addingReportingOverflow(max(0, value))
+            return overflow ? Int.max : sum
+        }
+    }
+}
+
 /// One row per calendar day. Source of truth for history/streaks; lives only
 /// in the main app's SwiftData store (widgets/extension read `TodaySnapshot` instead).
 @Model
@@ -205,6 +295,7 @@ final class DailyLog {
     /// Optional keeps existing SwiftData stores migratable.
     var exerciseEntries: [ExerciseEntry]?
     var importedWearableWorkoutIDs: [UUID]?
+    var wearableSummary: WearableDaySummary?
     /// Optional so pre-Presence stores can migrate without synthesized history.
     var presenceEntries: [PresenceEntry]?
     /// Optional keeps stores from before hidden exposure tracking migratable.
@@ -234,6 +325,7 @@ final class DailyLog {
         self.foodScoreIsCurrent = true
         self.foodScoreVersion = FoodScoreCalculator.version
         self.exerciseEntries = []
+        self.wearableSummary = nil
         self.presenceEntries = []
         self.exposureEntries = []
         self.surroundingsBonusEarnedAt = nil

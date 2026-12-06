@@ -49,6 +49,7 @@ struct ActivityMapSheet: View {
                         mapCard(map)
                         patternCard(map)
                     }
+                    AdvancedPatternCard(logs: logs, settings: settings, useModelRanking: false)
                     if session.isGenerating {
                         ProgressView("Building your map on this device…")
                             .font(.subheadline)
@@ -153,6 +154,19 @@ struct ActivityMapSheet: View {
                 ForEach(ActivityMapGoal.allCases, id: \.self) { goal in
                     LabeledContent(goal.title, value: day.progress[goal]?.formatted(.percent.precision(.fractionLength(0))) ?? "No reading")
                         .font(.caption)
+                }
+                if let wearable = logs.first(where: { $0.dayKey == day.date.dayKey })?.wearableSummary {
+                    ForEach(AdvancedAnalysis.Vital.allCases, id: \.self) { vital in
+                        let values = vital.readings(wearable).values
+                        if let latest = values.max(by: { $0.time < $1.time }) {
+                            LabeledContent {
+                                Text("\(latest.value.formatted())\(vital.unit) · \(values.count.formatted()) recorded")
+                            } label: {
+                                Text("\(vital.label), latest")
+                            }
+                            .font(.caption)
+                        }
+                    }
                 }
             }
         }

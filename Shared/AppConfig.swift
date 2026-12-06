@@ -69,6 +69,7 @@ enum AppConfig {
     }
 
     static let dailyRefreshTaskID = "dev.jeyanth.roastie.dailyrefresh"
+    static let improvementRefreshTaskID = "dev.jeyanth.roastie.improvement"
 
     static let sleepGoalHours: Double = 6.0
     /// Above this, you're oversleeping — that gets roasted too, same as undersleeping.

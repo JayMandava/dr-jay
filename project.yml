@@ -59,6 +59,7 @@ targets:
         UIBackgroundModes: [processing, fetch, bluetooth-central]
         BGTaskSchedulerPermittedIdentifiers:
           - dev.jeyanth.roastie.dailyrefresh
+          - dev.jeyanth.roastie.improvement
     entitlements:
       path: Roastie/Roastie.entitlements
       properties:

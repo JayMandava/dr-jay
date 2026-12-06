@@ -23,6 +23,11 @@ struct SettingsView: View {
     @State private var isRequestingStepAccess = false
 
     @AppStorage(AppConfig.DefaultsKey.foodPhotoMetal, store: AppConfig.sharedDefaults) private var foodPhotoMetal = false
+    @AppStorage(AdvancedPreferences.insightsModel, store: AppConfig.sharedDefaults) private var insightsModel = ""
+    @AppStorage(AdvancedPreferences.checklistModel, store: AppConfig.sharedDefaults) private var checklistModel = ""
+    @AppStorage(AdvancedPreferences.checklistEnabled, store: AppConfig.sharedDefaults) private var checklistEnabled = false
+    @AppStorage(AdvancedPreferences.patternNotifications, store: AppConfig.sharedDefaults) private var patternNotifications = false
+    @State private var showMedGemmaImporter = false
 
     var body: some View {
         NavigationStack {
@@ -135,6 +140,21 @@ struct SettingsView: View {
                     SettingsFootnote("Off by default. Food Ideas on Today shares your approximate location and IP address with Open-Meteo. No health logs are sent. The same area also picks food examples on your device. Details in Privacy Policy below.")
                 }
 
+                Section {
+                    advancedModelPicker("Insights model", selection: $insightsModel)
+                    advancedModelPicker("Checklist model", selection: $checklistModel)
+                    Toggle("Improvement Checklist", isOn: $checklistEnabled)
+                        .onChange(of: checklistEnabled) { _, _ in AppDelegate.scheduleImprovementRefresh() }
+                    Toggle("Wearable pattern notifications", isOn: $patternNotifications)
+                        .onChange(of: patternNotifications) { _, enabled in
+                            if enabled { Task { _ = await NotificationManager.requestAuthorization() } }
+                        }
+                } header: {
+                    Text("Advanced Analysis")
+                } footer: {
+                    SettingsFootnote("Insights and Checklist default to your On-device Model selection. The Insights model also powers Activity Map. The checklist runs from noon to noon.")
+                }
+
                 Section("Appearance") {
                     Picker("Appearance", selection: $appearance) {
                         ForEach(AppAppearance.allCases) { option in
@@ -166,7 +186,7 @@ struct SettingsView: View {
                             set: { brainDumpModels.select($0) }
                         )
                     ) {
-                        ForEach(brainDumpModels.availableProviders) { provider in
+                        ForEach(brainDumpModels.primaryProviders) { provider in
                             Text(provider.label).tag(provider)
                         }
                     }
@@ -177,7 +197,7 @@ struct SettingsView: View {
                 } header: {
                     Text("On-device Models")
                 } footer: {
-                    SettingsFootnote("Used for photo recognition, Brain Dump, Daily Report, Insights, and Activity Map. Metal is experimental and uses the same Gemma download. Photos fall back to CPU if Metal is unavailable.")
+                    SettingsFootnote("The selected model is used for photo recognition, Brain Dump, and the Daily Report. Photos fall back to CPU if Metal is unavailable.")
                 }
 
                 Section {
@@ -386,6 +406,23 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
+    private func advancedModelPicker(_ title: String, selection: Binding<String>) -> some View {
+        let available = brainDumpModels.availableProviders
+        let current = Binding<BrainDumpModelProvider>(
+            get: {
+                let override = BrainDumpModelProvider(rawValue: selection.wrappedValue)
+                return override.flatMap { available.contains($0) ? $0 : nil } ?? brainDumpModels.selectedProvider
+            },
+            set: { selection.wrappedValue = $0 == brainDumpModels.selectedProvider ? "" : $0.rawValue }
+        )
+        Picker(title, selection: current) {
+            ForEach(available) { provider in
+                Text(provider.label).tag(provider)
+            }
+        }
+    }
+
+    @ViewBuilder
     private func brainDumpModelStatus(_ download: BrainDumpModelDownload) -> some View {
         switch download.state {
         case .notDownloaded, .failed:
@@ -394,16 +431,31 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(DrJayTheme.roast)
             }
-            Button {
-                download.download()
-            } label: {
-                Label {
-                    Text("Download \(download.artifact.label) · \(download.artifact.downloadSize)")
-                } icon: {
-                    Image(systemName: "arrow.down.circle")
+            if download.artifact == .medGemma {
+                Link(destination: BrainDumpModelArtifact.medGemmaDownloadPage) {
+                    Label("Download MedGemma (Experimental) · 4.69 GB", systemImage: "arrow.down.circle")
                 }
+                Button("Import downloaded MedGemma", systemImage: "square.and.arrow.down") {
+                    showMedGemmaImporter = true
+                }
+                .disabled(brainDumpModels.hasDownloadInProgress)
+                .fileImporter(isPresented: $showMedGemmaImporter, allowedContentTypes: [UTType(filenameExtension: "litertlm") ?? .data]) { result in
+                    guard case .success(let url) = result else { return }
+                    download.importModel(from: url)
+                }
+                SettingsFootnote("Accept Google’s terms, then choose medgemma-2-e4b-it.litertlm from Files. Google recommends a device with at least 12 GB of memory.")
+            } else {
+                Button {
+                    download.download()
+                } label: {
+                    Label {
+                        Text("Download \(download.artifact.label) · \(download.artifact.downloadSize)")
+                    } icon: {
+                        Image(systemName: "arrow.down.circle")
+                    }
+                }
+                .disabled(brainDumpModels.hasDownloadInProgress)
             }
-            .disabled(brainDumpModels.hasDownloadInProgress)
         case .downloading:
             VStack(alignment: .leading, spacing: 6) {
                 ProgressView(value: download.downloadProgress)

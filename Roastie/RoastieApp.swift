@@ -56,6 +56,7 @@ struct RoastieApp: App {
             Task {
                 await DayCoordinator.shared.refreshToday()
                 appDelegate.scheduleDailyRefresh()
+                AppDelegate.scheduleImprovementRefresh()
             }
         }
     }

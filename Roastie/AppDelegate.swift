@@ -20,6 +20,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: AppConfig.dailyRefreshTaskID, using: nil) { task in
             self.handleDailyRefresh(task: task as! BGProcessingTask)
         }
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: AppConfig.improvementRefreshTaskID, using: nil) { task in
+            self.handleImprovementRefresh(task: task)
+        }
 
         return true
     }
@@ -34,6 +37,31 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         } catch {
             AppLogger.report(error, operation: "Schedule daily background refresh", logger: AppLogger.background)
         }
+    }
+
+    @MainActor
+    static func scheduleImprovementRefresh() {
+        let scheduler = BGTaskScheduler.shared
+        guard AppConfig.sharedDefaults.bool(forKey: AdvancedPreferences.checklistEnabled) else {
+            scheduler.cancel(taskRequestWithIdentifier: AppConfig.improvementRefreshTaskID)
+            return
+        }
+        let request = BGProcessingTaskRequest(identifier: AppConfig.improvementRefreshTaskID)
+        request.earliestBeginDate = Calendar.current.date(byAdding: .day, value: 1, to: ImprovementChecklist.start(for: .now))
+        do {
+            try scheduler.submit(request)
+        } catch {
+            AppLogger.report(error, operation: "Schedule improvement checklist", logger: AppLogger.background)
+        }
+    }
+
+    private func handleImprovementRefresh(task: BGTask) {
+        let refresh = Task { @MainActor in
+            Self.scheduleImprovementRefresh()
+            await DayCoordinator.shared.prepareImprovementChecklist()
+            task.setTaskCompleted(success: !Task.isCancelled)
+        }
+        task.expirationHandler = { refresh.cancel() }
     }
 
     func application(
@@ -70,6 +98,15 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         let actionIdentifier = response.actionIdentifier
         let notificationIdentifier = response.notification.request.identifier
         let content = response.notification.request.content
+        if actionIdentifier == UNNotificationDefaultActionIdentifier,
+           content.userInfo[AppConfig.UserInfoKey.destination] as? String == "activityMap" {
+            completionHandler()
+            Task { @MainActor in
+                AppConfig.sharedDefaults.set(true, forKey: WearablePatternNotifications.pendingOpen)
+                NotificationCenter.default.post(name: WearablePatternNotifications.openActivityMap, object: nil)
+            }
+            return
+        }
         let opensDailyReport = actionIdentifier == UNNotificationDefaultActionIdentifier
             && content.userInfo[AppConfig.UserInfoKey.destination] as? String
                 == AppConfig.NotificationDestination.dailyReport

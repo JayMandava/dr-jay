@@ -34,6 +34,13 @@ struct Fit3History: Codable, Equatable {
         }
     }
 
+    static func archivedSteps(in logs: [DailyLog], calendar: Calendar = .current) -> [Date: Int] {
+        logs.reduce(into: [:]) { totals, log in
+            guard let steps = log.wearableSummary?.steps else { return }
+            totals[calendar.startOfDay(for: log.date)] = steps
+        }
+    }
+
     func sleepHours(at date: Date, calendar: Calendar = .current) -> Double? {
         guard let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date),
               let previousNoon = calendar.date(byAdding: .day, value: -1, to: noon) else { return nil }
@@ -82,6 +89,34 @@ struct Fit3History: Codable, Equatable {
                 total += servings
             }
         }
+    }
+
+    static func dailySummaries(_ records: [Record], includeWater: Bool, now: Date) -> [Date: WearableDaySummary] {
+        let calendar = Calendar.current
+        var days: [Date: WearableDaySummary] = [:]
+        for record in records where record.timestamp <= now {
+            let day = calendar.startOfDay(for: record.timestamp)
+            switch record {
+            case .steps(let time, let count):
+                if days[day]?.stepIntervals == nil { days[day, default: WearableDaySummary()].stepIntervals = [:] }
+                days[day]?.stepIntervals?[String(Int(time.timeIntervalSince1970))] = count
+            case .water(_, let id, let servings) where includeWater:
+                if days[day]?.waterEntries == nil { days[day, default: WearableDaySummary()].waterEntries = [:] }
+                days[day]?.waterEntries?[id.base64EncodedString()] = servings
+            case .heartRate(let time, let value):
+                let reading = WearableDaySummary.Reading(time: time, value: value)
+                days[day, default: WearableDaySummary()].record(reading, in: \.heartRateSlots, slot: WearableDaySummary.halfHourSlot(at: time))
+            case .bloodOxygen(let time, let value):
+                let reading = WearableDaySummary.Reading(time: time, value: value)
+                days[day, default: WearableDaySummary()].record(reading, in: \.bloodOxygenSlots, slot: WearableDaySummary.halfHourSlot(at: time))
+            case .stress(let time, let value):
+                let reading = WearableDaySummary.Reading(time: time, value: value)
+                days[day, default: WearableDaySummary()].record(reading, in: \.stressSlots, slot: WearableDaySummary.stressSlot(at: time))
+            default:
+                break
+            }
+        }
+        return days
     }
 
     var workouts: [Fit3HealthRecords.Workout] {

@@ -28,7 +28,7 @@ enum DailyReportGenerator {
         let generated: String?
 
         switch provider {
-        case .gemma, .gemmaE4B:
+        case .gemma, .gemmaE4B, .medGemma:
             generated = await generateWithGemma(
                 provider: provider,
                 target: target,

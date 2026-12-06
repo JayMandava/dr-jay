@@ -34,6 +34,8 @@ struct TodayView: View {
     @AppStorage(AppConfig.DefaultsKey.wearableEnabled, store: AppConfig.sharedDefaults) private var wearableEnabled = false
     @AppStorage(AppConfig.DefaultsKey.wearableBand, store: AppConfig.sharedDefaults) private var rememberedBand = ""
     @AppStorage(AppConfig.DefaultsKey.dailyStepSource, store: AppConfig.sharedDefaults) private var stepSource = DailyStepSource.appleHealth
+    @AppStorage(AdvancedPreferences.checklistEnabled, store: AppConfig.sharedDefaults) private var checklistEnabled = false
+    @State private var improvementChecklist = ImprovementChecklist.shared
 
     private var today: DailyLog? { logs.first { $0.dayKey == Date().dayKey } }
 
@@ -195,6 +197,10 @@ struct TodayView: View {
                         }
                     }
 
+                    if checklistEnabled {
+                        ImprovementChecklistCard()
+                    }
+
                     Button {
                         Haptics.tap()
                         showDailyReport = true
@@ -306,6 +312,7 @@ struct TodayView: View {
                     result: reportResult,
                     commentary: reportCommentary,
                     presence: PresenceSummary(entries: today?.presenceEntries ?? []),
+                    checklistBonus: improvementChecklist.windows[Date.now.dayKey]?.checked.isEmpty == false,
                     isGenerating: isGeneratingReport,
                     onRegenerate: {
                         Task { await generateDailyReport() }
@@ -333,6 +340,7 @@ struct TodayView: View {
                 await DayCoordinator.shared.refreshToday()
                 await refreshSteps()
                 presentPendingDailyReportIfNeeded()
+                openPendingActivityMap()
             }
             .refreshable {
                 if wearableEnabled { fit3Monitor.syncHistory() }
@@ -346,7 +354,11 @@ struct TodayView: View {
                 Task {
                     await refreshSteps()
                     presentPendingDailyReportIfNeeded()
+                    openPendingActivityMap()
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: WearablePatternNotifications.openActivityMap)) { _ in
+                openPendingActivityMap()
             }
             .onChange(of: wearableEnabled) { _, enabled in
                 if enabled { resumeWearableConnection() } else { fit3Monitor.stop() }
@@ -494,6 +506,13 @@ struct TodayView: View {
         Task { await generateDailyReport() }
     }
 
+    private func openPendingActivityMap() {
+        let defaults = AppConfig.sharedDefaults
+        guard defaults.bool(forKey: WearablePatternNotifications.pendingOpen) else { return }
+        defaults.removeObject(forKey: WearablePatternNotifications.pendingOpen)
+        showActivityMap = true
+    }
+
     private func refreshSteps() async {
         guard stepSource == .appleHealth else { return }
         guard HealthKitManager.shared.isAvailable else {
@@ -556,6 +575,7 @@ private struct DailyReportSheet: View {
     let result: DailySummaryResult?
     let commentary: ReportCommentary?
     let presence: PresenceSummary
+    let checklistBonus: Bool
     let isGenerating: Bool
     let onRegenerate: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -585,6 +605,11 @@ private struct DailyReportSheet: View {
                             Text(result.detail)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
+                            if checklistBonus {
+                                Label("Checklist bonus +1 · Total \(min(100, result.score + 1))/100", systemImage: "checkmark.circle")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(DrJayTheme.primary)
+                            }
                         }
 
                         VStack(alignment: .leading, spacing: 12) {

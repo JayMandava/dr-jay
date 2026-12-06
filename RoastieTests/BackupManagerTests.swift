@@ -12,6 +12,13 @@ final class BackupManagerTests: XCTestCase {
         source.sleepSource = "manual"
         source.waterBottlesLogged = 3
         source.waterTimestamps = [TestSupport.date(23, hour: 9)]
+        source.wearableSummary = .init(
+            stepIntervals: ["1790154000": 2400],
+            waterEntries: ["fixture": 1],
+            heartRateSlots: [18: .init(time: TestSupport.date(23, hour: 9), value: 68)],
+            bloodOxygenSlots: [18: .init(time: TestSupport.date(23, hour: 9), value: 98)],
+            stressSlots: [0: .init(time: TestSupport.date(23, hour: 9), value: 23)]
+        )
         source.checkIns = [CheckInRecord(
             window: .morning,
             kind: .sleep,
@@ -58,7 +65,7 @@ final class BackupManagerTests: XCTestCase {
         let restored = DailyLog(dayKey: entry.dayKey, date: .distantPast, waterGoalBottles: 1)
         BackupManager.restore(entry, into: restored)
 
-        XCTAssertEqual(payload.version, 13)
+        XCTAssertEqual(payload.version, 15)
         XCTAssertEqual(restored.surroundingsBonusEarnedAt, source.surroundingsBonusEarnedAt)
         XCTAssertEqual(restored.surroundingsFoodIdeas, ["Dal and rice", "Add a banana as a cool snack."])
         XCTAssertEqual(restored.waterCorrections, 2)
@@ -76,6 +83,7 @@ final class BackupManagerTests: XCTestCase {
         XCTAssertEqual(restored.foodScoreIsCurrent, true)
         XCTAssertEqual(restored.foodScoreVersion, FoodScoreCalculator.version)
         XCTAssertEqual(restored.exerciseEntries, source.exerciseEntries)
+        XCTAssertEqual(restored.wearableSummary, source.wearableSummary)
         XCTAssertEqual(payload.foodCorrectionMemories, [memory])
     }
 
@@ -129,9 +137,12 @@ final class BackupManagerTests: XCTestCase {
         let payload = try BackupManager.read(from: url)
         let entry = try XCTUnwrap(payload.logs.first)
         let restored = DailyLog(dayKey: entry.dayKey, date: .distantPast, waterGoalBottles: 1)
+        let savedWearable = WearableDaySummary(stepIntervals: ["1790154000": 2400])
+        restored.wearableSummary = savedWearable
         BackupManager.restore(entry, into: restored)
 
         XCTAssertNil(restored.surroundingsBonusEarnedAt)
+        XCTAssertEqual(restored.wearableSummary, savedWearable)
         XCTAssertNil(restored.surroundingsFoodIdeas)
         XCTAssertEqual(restored.foodEntries, [])
         XCTAssertNil(restored.foodScore)

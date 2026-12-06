@@ -6,6 +6,7 @@ struct HistoryView: View {
     @State private var settings = SharedStore.loadSettings()
     @State private var presenceDeleteFailed = false
     @State private var expandedDays: Set<String>
+    @State private var checklist = ImprovementChecklist.shared
 
     init(expandToday: Bool = false) {
         _expandedDays = State(initialValue: expandToday ? [Date().dayKey] : [])
@@ -57,7 +58,7 @@ struct HistoryView: View {
                     let exerciseEntries = (log.exerciseEntries ?? []).sorted { $0.timestamp < $1.timestamp }
                     let presenceEntries = (log.presenceEntries ?? []).sorted { $0.timestamp < $1.timestamp }
                     let isToday = log.dayKey == Date().dayKey
-                    if !isToday && foodEntries.isEmpty && exerciseEntries.isEmpty && presenceEntries.isEmpty {
+                    if !isToday && foodEntries.isEmpty && exerciseEntries.isEmpty && presenceEntries.isEmpty && log.wearableSummary == nil {
                         daySummary(log)
                     } else {
                         DisclosureGroup(isExpanded: expansion(for: log.dayKey)) {
@@ -89,6 +90,10 @@ struct HistoryView: View {
 
                             if isToday {
                                 metricCorrections(for: log)
+                            }
+
+                            if let summary = log.wearableSummary {
+                                wearableReadings(summary)
                             }
 
                             if !exerciseEntries.isEmpty {
@@ -158,6 +163,62 @@ struct HistoryView: View {
         }
     }
 
+    private func wearableReadings(_ summary: WearableDaySummary) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Galaxy Fit3")
+                .fontWeight(.semibold)
+                .foregroundStyle(.secondary)
+            if let steps = summary.steps {
+                LabeledContent("Steps", value: steps.formatted())
+            }
+            if let glasses = summary.waterGlasses {
+                LabeledContent("Water", value: glasses == 1 ? "1 glass" : "\(glasses.formatted()) glasses")
+            }
+            wearableSeries("Heart rate", readings: summary.heartRateReadings) { "\($0.formatted()) bpm" }
+            wearableSeries("SpO₂", readings: summary.bloodOxygenReadings) { (Double($0) / 100).formatted(.percent) }
+            let stress = summary.stressReadings
+            if !stress.isEmpty {
+                DisclosureGroup("Stress · \(stress.count)/3") {
+                    ForEach(WearableDaySummary.StressPeriod.allCases, id: \.self) { period in
+                        if let reading = stress[period.rawValue] {
+                            let label = switch period {
+                            case .morning: "Morning"
+                            case .afternoon: "Afternoon"
+                            case .night: "Night"
+                            }
+                            wearableReading(label, value: reading.value.formatted(), time: reading.time)
+                        }
+                    }
+                }
+            }
+        }
+        .font(.caption)
+        .padding(.vertical, 4)
+    }
+
+    private func wearableSeries(_ title: String, readings: [Int: WearableDaySummary.Reading],
+                                format: @escaping (Int) -> String) -> some View {
+        DisclosureGroup("\(title) · \(readings.count)/48") {
+            ForEach(readings.values.sorted { $0.time < $1.time }, id: \.time) { reading in
+                LabeledContent {
+                    Text(format(reading.value))
+                } label: {
+                    Text(reading.time, format: .dateTime.hour().minute())
+                }
+            }
+        }
+        .disabled(readings.isEmpty)
+    }
+
+    private func wearableReading(_ title: String, value: String, time: Date) -> some View {
+        LabeledContent(title) {
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(value)
+                Text(time, format: .dateTime.hour().minute())
+            }
+        }
+    }
+
     private func metric(value: Int, label: String) -> some View {
         VStack(spacing: 4) {
             Text("\(value)")
@@ -176,11 +237,14 @@ struct HistoryView: View {
         foodCount: Int = 0,
         exerciseCount: Int = 0
     ) -> some View {
-        HStack {
+        let hasGoalLog = log.sleepHours != nil || log.waterBottlesLogged > 0 || !log.checkIns.isEmpty
+        let onlyWearable = log.wearableSummary != nil && !hasGoalLog
+            && foodCount == 0 && exerciseCount == 0 && (log.presenceEntries ?? []).isEmpty
+        return HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(log.date.formatted(date: .abbreviated, time: .omitted))
                     .font(.subheadline.weight(.semibold))
-                Text("\(GoalCalculator.sleepDetail(hours: log.sleepHours)) · \(GoalCalculator.waterDetail(bottlesLogged: log.waterBottlesLogged, goal: log.waterGoalBottles))")
+                Text(onlyWearable ? "Galaxy Fit3 readings" : "\(GoalCalculator.sleepDetail(hours: log.sleepHours)) · \(GoalCalculator.waterDetail(bottlesLogged: log.waterBottlesLogged, goal: log.waterGoalBottles))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if foodCount > 0 {
@@ -199,9 +263,14 @@ struct HistoryView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                if checklist.windows[log.dayKey]?.checked.isEmpty == false {
+                    Label("Checklist bonus +1", systemImage: "checkmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(DrJayTheme.primary)
+                }
             }
             Spacer()
-            statusIcon(log)
+            if !onlyWearable { statusIcon(log) }
         }
     }
 

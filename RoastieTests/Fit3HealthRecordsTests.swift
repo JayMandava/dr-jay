@@ -1,3 +1,4 @@
+import SwiftData
 import XCTest
 @testable import Roastie
 
@@ -120,6 +121,73 @@ final class Fit3HealthRecordsTests: XCTestCase {
         history.merge(readings, now: now)
         history.merge(readings, now: now)
         XCTAssertEqual(history.waterServings(on: now), 2)
+    }
+
+    func testDailyHistoryMergesPartialSyncAndReplay() throws {
+        let now = Calendar.current.startOfDay(for: date(stamp)).addingTimeInterval(12 * 3600 + 60)
+        let earlier = now.addingTimeInterval(-60)
+        let day = now.startOfDay
+        let earlierRecords: [Fit3HealthRecords.Record] = [
+            .steps(start: earlier, count: 100),
+            .water(time: earlier, id: Data([1]), servings: 1),
+            .heartRate(time: earlier, bpm: 68)
+        ]
+        let laterRecords: [Fit3HealthRecords.Record] = [
+            .steps(start: now, count: 200),
+            .water(time: now, id: Data([2]), servings: 1),
+            .heartRate(time: now, bpm: 72),
+            .bloodOxygen(time: now, percent: 98)
+        ]
+        let first = try XCTUnwrap(Fit3History.dailySummaries(earlierRecords, includeWater: true, now: now)[day])
+        let second = try XCTUnwrap(Fit3History.dailySummaries(laterRecords, includeWater: true, now: now)[day])
+        let merged = first.merging(second).merging(first)
+        XCTAssertEqual(merged.steps, 300)
+        XCTAssertEqual(merged.waterGlasses, 2)
+        XCTAssertEqual(merged.heartRateReadings.values.map(\.value), [72])
+        XCTAssertEqual(merged.bloodOxygenReadings.values.map(\.value), [98])
+        XCTAssertNil(Fit3History.dailySummaries(earlierRecords, includeWater: false, now: now)[day]?.waterGlasses)
+    }
+
+    func testVitalsKeepSeparateHalfHoursAndStressPeriods() throws {
+        let day = date(stamp).startOfDay
+        func at(_ hour: Int, _ minute: Int = 0) -> Date {
+            Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: day)!
+        }
+        let records: [Fit3HealthRecords.Record] = [
+            .heartRate(time: at(10, 27), bpm: 71),
+            .heartRate(time: at(10, 5), bpm: 67),
+            .bloodOxygen(time: at(10, 8), percent: 98),
+            .bloodOxygen(time: at(10, 38), percent: 97),
+            .stress(time: at(8), score: 20),
+            .stress(time: at(13), score: 24),
+            .stress(time: at(20), score: 26)
+        ]
+        let fresh = try XCTUnwrap(Fit3History.dailySummaries(records, includeWater: false, now: at(23))[day])
+        let prior = WearableDaySummary(heartRate: .init(time: at(10, 32), value: 73))
+        let merged = fresh.merging(prior)
+        XCTAssertEqual(merged.heartRateReadings.mapValues(\.value), [20: 71, 21: 73])
+        XCTAssertEqual(merged.bloodOxygenReadings.mapValues(\.value), [20: 98, 21: 97])
+        XCTAssertEqual(merged.stressReadings.mapValues(\.value), [0: 20, 1: 24, 2: 26])
+    }
+
+    @MainActor
+    func testSyncArchivesHistoricalDaysInDailyLog() throws {
+        let container = try ModelContainer(for: DailyLog.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let coordinator = DayCoordinator(context: ModelContext(container))
+        let earlier = Date.now.addingTimeInterval(-8 * 86_400)
+        let records: [Fit3HealthRecords.Record] = [
+            .steps(start: earlier, count: 150),
+            .bloodOxygen(time: earlier, percent: 97)
+        ]
+        try coordinator.archiveWearableReadings(records)
+        try coordinator.archiveWearableReadings(records)
+        let logs = try ModelContext(container).fetch(FetchDescriptor<DailyLog>())
+        let day = try XCTUnwrap(logs.first)
+        XCTAssertEqual(logs.count, 1)
+        XCTAssertEqual(day.dayKey, earlier.dayKey)
+        XCTAssertEqual(Fit3History.archivedSteps(in: logs)[earlier.startOfDay], 150)
+        XCTAssertEqual(day.wearableSummary?.bloodOxygenReadings.values.map(\.value), [97])
+        XCTAssertEqual(day.waterBottlesLogged, 0)
     }
 
     func testRejectsUnknownFieldsTruncationDuplicateFieldsAndFutureDates() {

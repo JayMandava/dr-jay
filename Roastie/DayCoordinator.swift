@@ -14,6 +14,7 @@ final class DayCoordinator {
 
     private let context: ModelContext
     private let surroundingsBackupEnabled: Bool
+    private var wearablePatternReview: Task<Void, Never>?
 
     private init() {
         self.context = ModelContext(PersistenceController.modelContainer)
@@ -183,6 +184,7 @@ final class DayCoordinator {
         await pushSnapshot(log: log, settings: settings)
         await syncLiveActivity(log: log)
         persistBackup()
+        scheduleWearablePatternReview()
     }
 
     func refreshWearableSleep() async {
@@ -756,6 +758,10 @@ final class DayCoordinator {
     /// Activity. Used by the "Reset App Data" action in Settings.
     func resetAllData() async {
         ActivityMapSession.shared.clear()
+        ImprovementChecklist.shared.clear()
+        AdvancedPreferences.reset()
+        wearablePatternReview?.cancel()
+        wearablePatternReview = nil
         do {
             let logs = try context.fetch(FetchDescriptor<DailyLog>())
             for log in logs { context.delete(log) }
@@ -796,6 +802,70 @@ final class DayCoordinator {
     }
 
     // MARK: - Backup / restore
+
+    func prepareImprovementChecklist(now: Date = .now) async {
+        guard AppConfig.sharedDefaults.bool(forKey: AdvancedPreferences.checklistEnabled) else { return }
+        do {
+            let logs = try context.fetch(FetchDescriptor<DailyLog>())
+            await ImprovementChecklist.shared.ensure(logs: logs, settings: SharedStore.loadSettings(), now: now)
+        } catch {
+            AppLogger.report(error, operation: "Read history for improvement checklist", logger: AppLogger.persistence)
+        }
+    }
+
+    func archiveWearableReadings(_ records: [Fit3HealthRecords.Record], now: Date = .now) throws {
+        let summaries = Fit3History.dailySummaries(
+            records, includeWater: AppConfig.sharedDefaults.bool(forKey: AppConfig.DefaultsKey.wearableWaterImport), now: now
+        )
+        guard !summaries.isEmpty else { return }
+        let settings = SharedStore.loadSettings()
+        var changed = false
+        do {
+            for (date, summary) in summaries {
+                let key = date.dayKey
+                let existing = try context.fetch(FetchDescriptor<DailyLog>(predicate: #Predicate { $0.dayKey == key })).first
+                let merged = existing?.wearableSummary?.merging(summary) ?? summary
+                guard existing?.wearableSummary != merged else { continue }
+                let log = existing ?? DailyLog(dayKey: key, date: date, waterGoalBottles: settings.waterGoalBottles)
+                if existing == nil { context.insert(log) }
+                log.wearableSummary = merged
+                changed = true
+            }
+            guard changed else { return }
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
+        PersistenceController.excludeStoreFilesFromBackup()
+        if surroundingsBackupEnabled {
+            persistBackup()
+            scheduleWearablePatternReview()
+        }
+    }
+
+    private func scheduleWearablePatternReview() {
+        guard surroundingsBackupEnabled, AppConfig.sharedDefaults.bool(forKey: AdvancedPreferences.patternNotifications),
+              wearablePatternReview == nil else { return }
+        wearablePatternReview = Task {
+            defer { wearablePatternReview = nil }
+            do {
+                try await Task.sleep(for: .seconds(4))
+                let now = Date.now
+                let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: now.startOfDay) ?? now.startOfDay
+                let descriptor = FetchDescriptor<DailyLog>(predicate: #Predicate { $0.date >= cutoff })
+                let days: [AdvancedAnalysis.Day] = try context.fetch(descriptor).compactMap { log in
+                    guard let wearable = log.wearableSummary else { return nil }
+                    return .init(date: log.date.startOfDay, goals: [:], wearable: wearable)
+                }
+                await WearablePatternNotifications.review(days, now: now)
+            } catch is CancellationError {
+                return
+            } catch {
+                AppLogger.report(error, operation: "Review wearable history", logger: AppLogger.health)
+            }
+        }
+    }
 
     /// Rewrites the on-disk JSON backup from the current SwiftData state.
     /// Called after every mutation so the file is never more than one write

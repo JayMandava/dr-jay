@@ -7,6 +7,7 @@ enum BrainDumpModelProvider: String, CaseIterable, Identifiable, Sendable {
     case apple
     case gemma
     case gemmaE4B
+    case medGemma
 
     var id: Self { self }
 
@@ -15,6 +16,7 @@ enum BrainDumpModelProvider: String, CaseIterable, Identifiable, Sendable {
         case .apple: nil
         case .gemma: .e2b
         case .gemmaE4B: .e4b
+        case .medGemma: .medGemma
         }
     }
 
@@ -22,7 +24,8 @@ enum BrainDumpModelProvider: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .apple: "Apple Intelligence"
         case .gemma: "Gemma 4 E2B"
-        case .gemmaE4B: "Gemma 4 E4B"
+        case .gemmaE4B: "Gemma 4 E4B (Experimental)"
+        case .medGemma: "MedGemma 2 E4B (Experimental)"
         }
     }
 }
@@ -51,7 +54,7 @@ final class BrainDumpModelManager {
     private init() {
         let stored = AppConfig.sharedDefaults.string(forKey: AppConfig.DefaultsKey.brainDumpModelProvider)
         let provider = BrainDumpModelProvider(rawValue: stored ?? "") ?? .apple
-        selectedProvider = provider.artifact?.hasVerifiedInstallation == false ? .apple : provider
+        selectedProvider = provider == .medGemma || provider.artifact?.hasVerifiedInstallation == false ? .apple : provider
     }
 
     var availableProviders: [BrainDumpModelProvider] {
@@ -61,8 +64,10 @@ final class BrainDumpModelManager {
         }
     }
 
+    var primaryProviders: [BrainDumpModelProvider] { availableProviders.filter { $0 != .medGemma } }
+
     var preferredPhotoArtifact: BrainDumpModelArtifact? {
-        selectedProvider.artifact ?? downloads.first { $0.state == .ready }?.artifact
+        selectedProvider.artifact ?? downloads.first { $0.state == .ready && $0.artifact != .medGemma }?.artifact
     }
 
     var hasDownloadInProgress: Bool {
@@ -70,7 +75,7 @@ final class BrainDumpModelManager {
     }
 
     func select(_ provider: BrainDumpModelProvider) {
-        guard availableProviders.contains(provider) else { return }
+        guard primaryProviders.contains(provider) else { return }
         selectedProvider = provider
         AppConfig.sharedDefaults.set(provider.rawValue, forKey: AppConfig.DefaultsKey.brainDumpModelProvider)
     }
@@ -134,6 +139,28 @@ final class BrainDumpModelDownload {
                 await verifyAndActivate(artifact.finalURL, moveIntoPlace: false)
             } else {
                 state = .notDownloaded
+            }
+        }
+    }
+
+    func importModel(from url: URL) {
+        guard artifact == .medGemma, state != .verifying, state != .downloading else { return }
+        state = .verifying
+        validationTask = Task {
+            do {
+                try artifact.prepareDirectory()
+                try artifact.requireFreeSpace()
+                try await Task.detached(priority: .utility) { [artifact] in
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                    let staging = artifact.stagingURL
+                    if FileManager.default.fileExists(atPath: staging.path) { try FileManager.default.removeItem(at: staging) }
+                    try FileManager.default.copyItem(at: url, to: staging)
+                }.value
+                await verifyAndActivate(artifact.stagingURL, moveIntoPlace: true)
+            } catch {
+                try? FileManager.default.removeItem(at: artifact.stagingURL)
+                state = .failed(error.localizedDescription)
             }
         }
     }
@@ -208,7 +235,7 @@ final class BrainDumpModelDownload {
             try artifact.excludeFromBackup(finalURL)
 
             AppConfig.sharedDefaults.set(
-                artifact.sha256,
+                artifact.verificationValue,
                 forKey: artifact.verificationKey
             )
             try? FileManager.default.removeItem(at: artifact.resumeDataURL)
@@ -224,34 +251,76 @@ final class BrainDumpModelDownload {
 }
 
 enum BrainDumpModelArtifact: CaseIterable, Identifiable, Sendable {
-    case e2b, e4b
+    case e2b, e4b, medGemma
 
     var id: Self { self }
-    var label: String { self == .e2b ? "Gemma 4 E2B" : "Gemma 4 E4B" }
-    var downloadSize: String { self == .e2b ? "2.59 GB" : "3.66 GB" }
 
-    private var filename: String { self == .e2b ? "gemma-4-E2B-it" : "gemma-4-E4B-it" }
-    var expectedByteCount: Int64 { self == .e2b ? 2_588_147_712 : 3_659_530_240 }
-    var sha256: String {
+    var label: String {
         switch self {
-        case .e2b: "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"
-        case .e4b: "0b2a8980ce155fd97673d8e820b4d29d9c7d99b8fa6806f425d969b145bd52e0"
+        case .e2b: BrainDumpModelProvider.gemma.label
+        case .e4b: BrainDumpModelProvider.gemmaE4B.label
+        case .medGemma: BrainDumpModelProvider.medGemma.label
         }
     }
 
+    var downloadSize: String {
+        switch self {
+        case .e2b: "2.59 GB"
+        case .e4b: "3.66 GB"
+        case .medGemma: "4.69 GB"
+        }
+    }
+
+    private var filename: String {
+        switch self {
+        case .e2b: "gemma-4-E2B-it"
+        case .e4b: "gemma-4-E4B-it"
+        case .medGemma: "medgemma-2-e4b-it"
+        }
+    }
+
+    var expectedByteCount: Int64 {
+        switch self {
+        case .e2b: 2_588_147_712
+        case .e4b: 3_659_530_240
+        case .medGemma: 4_692_606_976
+        }
+    }
+
+    var sha256: String? {
+        switch self {
+        case .e2b: "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"
+        case .e4b: "0b2a8980ce155fd97673d8e820b4d29d9c7d99b8fa6806f425d969b145bd52e0"
+        case .medGemma: nil
+        }
+    }
+
+    var verificationValue: String { sha256 ?? "medgemma-import-v1" }
+
+    static let medGemmaDownloadPage = URL(string: "https://huggingface.co/litert-community/medgemma-2-e4b-it-litert-lm")!
+
     var downloadURL: URL {
+        if self == .medGemma { return Self.medGemmaDownloadPage }
         let revision = self == .e2b ? "main" : "28299f30ee4d43294517a4ac93abd6163412f07f"
         return URL(string: "https://huggingface.co/litert-community/\(filename)-litert-lm/resolve/\(revision)/\(filename).litertlm")!
     }
 
     var verificationKey: String {
         let original = AppConfig.DefaultsKey.brainDumpModelVerification
-        return self == .e2b ? original : original + ".e4b"
+        switch self {
+        case .e2b: return original
+        case .e4b: return original + ".e4b"
+        case .medGemma: return original + ".medgemma"
+        }
     }
 
     var sessionIdentifier: String {
         let original = "dev.jeyanth.roastie.gemma-model-download"
-        return self == .e2b ? original : original + ".e4b"
+        switch self {
+        case .e2b: return original
+        case .e4b: return original + ".e4b"
+        case .medGemma: return original + ".medgemma"
+        }
     }
 
     var directoryURL: URL {
@@ -272,11 +341,11 @@ enum BrainDumpModelArtifact: CaseIterable, Identifiable, Sendable {
     }
 
     var cacheURL: URL {
-        directoryURL.appendingPathComponent(self == .e2b ? "Cache" : "Cache-E4B", isDirectory: true)
+        directoryURL.appendingPathComponent(self == .e2b ? "Cache" : self == .e4b ? "Cache-E4B" : "Cache-MedGemma", isDirectory: true)
     }
 
     var hasVerifiedInstallation: Bool {
-        guard AppConfig.sharedDefaults.string(forKey: verificationKey) == sha256,
+        guard AppConfig.sharedDefaults.string(forKey: verificationKey) == verificationValue,
               let size = try? finalURL.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
             return false
         }
@@ -317,6 +386,7 @@ enum BrainDumpModelArtifact: CaseIterable, Identifiable, Sendable {
                 throw BrainDumpModelError.invalidSignature
             }
 
+            guard let sha256 else { return }
             try handle.seek(toOffset: 0)
             var hasher = SHA256()
             while true {
@@ -559,7 +629,7 @@ actor GemmaBrainDumpService {
         guard let artifact = provider.artifact else { throw CancellationError() }
         let engine = try await loadEngine(artifact: artifact, needsVision: false)
         try Task.checkCancellation()
-        let usesThinking = provider == .gemmaE4B
+        let usesThinking = provider == .gemmaE4B || provider == .medGemma
         let conversation = try await engine.createConversation(with: ConversationConfig(
             systemMessage: Message(instructions, role: .system),
             samplerConfig: try SamplerConfig(topK: 20, topP: 0.9, temperature: 0.25, seed: 19),

@@ -16,7 +16,11 @@ struct InsightsView: View {
     @State private var stepCounts: [Date: Int]?
 
     private var report: LongitudinalInsightReport {
-        LongitudinalInsightsCalculator.calculate(logs: logs, period: period, stepsByDay: stepCounts ?? [:],
+        let recent = stepCounts ?? [:]
+        let counts = stepSource == .wearable
+            ? recent.merging(Fit3History.archivedSteps(in: logs)) { _, archived in archived }
+            : recent
+        return LongitudinalInsightsCalculator.calculate(logs: logs, period: period, stepsByDay: counts,
                                                  stepGoal: stepGoal, movementGoalMinutes: movementGoalMinutes)
     }
 
@@ -45,6 +49,8 @@ struct InsightsView: View {
                 ForEach(report.metrics) { metric in
                     metricCard(metric)
                 }
+
+                AdvancedPatternCard(logs: logs, settings: SharedStore.loadSettings())
 
                 exposureCard
 

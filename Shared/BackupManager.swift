@@ -10,7 +10,7 @@ import Foundation
 /// reinstall, a new device, or just wanting your history in a plain file.
 enum BackupManager {
     private static let fileName = "dr-jay-backup.json"
-    private static let currentVersion = 13
+    private static let currentVersion = 15
 
     enum BackupError: LocalizedError {
         case unsupportedVersion(Int)
@@ -52,6 +52,7 @@ enum BackupManager {
         var sleepCorrections: Int? = nil
         var wearableWaterBottlesCredited: Int? = nil
         var importedWearableWorkoutIDs: [UUID]? = nil
+        var wearableSummary: WearableDaySummary? = nil
     }
 
     struct BackupPayload: Codable, Equatable {
@@ -102,7 +103,8 @@ enum BackupManager {
                     waterCorrections: $0.waterCorrections,
                     sleepCorrections: $0.sleepCorrections,
                     wearableWaterBottlesCredited: $0.wearableWaterBottlesCredited,
-                    importedWearableWorkoutIDs: $0.importedWearableWorkoutIDs
+                    importedWearableWorkoutIDs: $0.importedWearableWorkoutIDs,
+                    wearableSummary: $0.wearableSummary
                 )
             },
             foodCorrectionMemories: foodCorrectionMemories
@@ -151,6 +153,9 @@ enum BackupManager {
         let importedWorkoutIDs = (log.importedWearableWorkoutIDs ?? []) + (entry.importedWearableWorkoutIDs ?? [])
         log.importedWearableWorkoutIDs = importedWorkoutIDs.isEmpty
             ? nil : Set(importedWorkoutIDs).sorted { $0.uuidString < $1.uuidString }
+        if let summary = entry.wearableSummary {
+            log.wearableSummary = log.wearableSummary?.merging(summary) ?? summary
+        }
         log.presenceEntries = entry.presenceEntries ?? []
         log.exposureEntries = entry.exposureEntries ?? []
         log.surroundingsBonusEarnedAt = entry.surroundingsBonusEarnedAt
