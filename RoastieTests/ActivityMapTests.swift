@@ -45,12 +45,15 @@ final class ActivityMapTests: XCTestCase {
         settings.dailyScoreProfile = .foodFocus
         let localWeather = SurroundingsWeather(temperatureC: 30, apparentTemperatureC: 31, humidityPercent: 55,
                                                weatherCode: 0, observedAt: now, region: .southAsia)
-        let base = FoodIdea.context(logs: [log], settings: settings, analysis: analysis, weather: nil, now: now)
+        let base = FoodIdea.context(logs: [log], settings: settings, analysis: analysis, weather: nil, now: now).prompt
         XCTAssertTrue(base.contains(settings.dailyScoreProfile.label))
         XCTAssertTrue(base.contains("Rice and dal"))
         XCTAssertTrue(base.contains("Chickpea wrap"))
+        XCTAssertTrue(base.contains("Today so far: 1 recorded entries"))
+        XCTAssertTrue(base.contains("Last seven completed days: no recorded food."))
+        XCTAssertTrue(base.contains("no entries with sugar or caffeine tags"))
         XCTAssertFalse(base.contains("Optional local examples"))
-        let localized = FoodIdea.context(logs: [log], settings: settings, analysis: analysis, weather: localWeather, now: now)
+        let localized = FoodIdea.context(logs: [log], settings: settings, analysis: analysis, weather: localWeather, now: now).prompt
         XCTAssertTrue(localized.hasPrefix(base))
         XCTAssertTrue(localized.contains("Optional local examples"))
     }
@@ -67,6 +70,7 @@ final class ActivityMapTests: XCTestCase {
         let ideas = try FoodIdea.decode(response)
         XCTAssertEqual(try FoodIdea.validated(ideas).map(\.meal), ["Dal and rice", "Curd and fruit", "Spinach roti"])
         XCTAssertThrowsError(try FoodIdea.validated(Array(ideas.prefix(3))))
+        XCTAssertThrowsError(try FoodIdea.validated(ideas, excluding: ["dal and rice"]))
     }
 
     func testActivityMapMakesIdentifiersReadableInSavedAndGeneratedProse() throws {
