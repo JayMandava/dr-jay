@@ -263,7 +263,7 @@ struct HistoryView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                if checklist.windows[log.dayKey]?.checked.isEmpty == false {
+                if checklist.windows[log.dayKey]?.bonusEarned == true {
                     Label("Checklist bonus +1", systemImage: "checkmark.circle")
                         .font(.caption)
                         .foregroundStyle(DrJayTheme.primary)

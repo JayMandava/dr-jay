@@ -17,7 +17,7 @@ final class ActivityMapSession {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: now)
         let source = DailyStepSource.selected
-        let start = logs.map(\.date).min()?.startOfDay ?? today
+        let start = (logs.map(\.date).min() ?? AppConfig.installDate ?? today).startOfDay
         let archived = Fit3History.archivedSteps(in: logs, calendar: calendar)
         let recent = await stepCounts(source: source, start: start, now: now)
         var steps = source == .wearable ? recent.merging(archived) { _, saved in saved } : recent
@@ -58,16 +58,7 @@ final class ActivityMapSession {
     func generate(logs: [DailyLog], settings: AppSettings) {
         guard !isGenerating else { return }
         let selected = AdvancedPreferences.provider(for: AdvancedPreferences.insightsModel)
-        let calendar = Calendar.current
         let now = Date.now
-        let days = logs.filter { $0.date <= now }.compactMap { Self.day(for: $0, settings: settings, calendar: calendar) }
-        let start = logs.filter { $0.date <= now }.map(\.date).min().map { calendar.startOfDay(for: $0) }
-            ?? calendar.startOfDay(for: AppConfig.installDate ?? now)
-        let source = DailyStepSource.selected
-        let archivedSteps = source == .wearable
-            ? Fit3History.archivedSteps(in: logs, calendar: calendar).filter { $0.key <= now }
-            : [:]
-        let stepGoal = max(1, settings.stepGoal)
         status = nil
         isGenerating = true
         generation = Task {
@@ -77,14 +68,11 @@ final class ActivityMapSession {
                     generation = nil
                 }
             }
-            let recentSteps = await Self.stepCounts(source: source, start: start, now: now)
-            let counts = recentSteps.merging(archivedSteps) { _, archived in archived }
+            let analysis = await Self.analysis(logs: logs, settings: settings, now: now)
             guard !Task.isCancelled else { return }
-            var merged = Dictionary(days.map { ($0.date, $0.progress) }, uniquingKeysWith: { _, newer in newer })
-            for (date, count) in counts {
-                merged[date, default: [:]][.steps] = min(1, Double(max(0, count)) / Double(stepGoal))
+            let samples = analysis.days.filter { !$0.goals.isEmpty }.map {
+                ActivityMapDay(date: $0.date, progress: $0.goals)
             }
-            let samples = merged.map { ActivityMapDay(date: $0.key, progress: $0.value) }
             guard !samples.isEmpty else {
                 status = "Log a goal or sync steps to build an Activity Map."
                 return
@@ -178,7 +166,7 @@ final class ActivityMapSession {
         let groups = Dictionary(grouping: points, by: \.group)
         let focus = ActivityMapGroup.allCases.max { groups[$0, default: []].count < groups[$1, default: []].count } ?? .onTrack
         let count = groups[focus, default: []].count
-        let fallback = ActivityMap.Note(focus: focus, text: "\(focus.title) was the most common pattern across \(count) recorded \(count == 1 ? "day" : "days").",
+        let fallback = ActivityMap.Note(focus: focus, text: "\(count) out of \(points.count) recorded \(points.count == 1 ? "day fell" : "days fell") into the “\(focus.title.lowercased())” group.",
                                         source: "Local analysis", elapsedSeconds: nil)
         guard let provider, points.count >= 3 else { return fallback }
         #if canImport(FoundationModels)
@@ -194,7 +182,7 @@ final class ActivityMapSession {
                 let average = Int((100 * values.reduce(0, +) / Double(values.count)).rounded())
                 return "\(goal.rawValue) average \(average)% across \(values.count) readings"
             }.joined(separator: ", ")
-            return "\(group.rawValue): \(points.count) days; \(coverage)"
+            return "\(group.rawValue) (display name: \(group.title)): \(points.count) days; \(coverage)"
         }.joined(separator: "\n")
         let start = Date.now
         do {
@@ -217,7 +205,7 @@ final class ActivityMapSession {
     }
 
     private static let instructions = """
-        Compare these aggregates of recorded daily goals. Choose one existing group to highlight and explain its pattern in one short sentence. Start the sentence with a capital letter and end it with a period. Use only the supplied group statistics. Unknown goals have fewer readings. Avoid numbers, causes, advice, diagnoses, and claims about unrecorded days. Write in plain language.
+        Compare these aggregates of recorded daily goals. Choose one existing group to highlight and explain its pattern in one short sentence. Use the display name in prose and the identifier only in the focus field. Start with a capital letter and end with a period. Use only the supplied group statistics. Unknown goals have fewer readings. Avoid numbers, causes, advice, diagnoses, and claims about unrecorded days.
         """
 
     private static func interpretGroups(_ prompt: String, provider: BrainDumpModelProvider) async throws -> ModelResponse {

@@ -54,6 +54,8 @@ enum AppConfig {
         static let brainDumpModelVerification = "brainDump.modelVerification"
         static let foodPhotoMetal = "food.photo.metal"
         static let pendingDailyReportPresentation = "notification.pendingDailyReportPresentation"
+        static let pendingEveningReminder = "notification.pendingEveningReminder"
+        static let surroundingsIdeasDay = "notification.surroundingsIdeasDay"
     }
 
     static var importsWearableSleep: Bool {

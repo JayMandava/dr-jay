@@ -9,33 +9,65 @@ struct ImprovementChecklistCard: View {
     var body: some View {
         let start = ImprovementChecklist.start(for: now)
         let key = start.dayKey
+        let remaining = checklist.refreshUsage.remaining(on: now.dayKey)
+        let isGenerating = checklist.generating.contains(key)
         VStack(alignment: .leading, spacing: 12) {
-            Label("Improvement Checklist", systemImage: "checklist")
-                .font(.headline)
+            HStack {
+                Label("Improvement Checklist", systemImage: "checklist")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    let requestedAt = Date.now
+                    now = requestedAt
+                    Task { await DayCoordinator.shared.prepareImprovementChecklist(now: requestedAt, refresh: true) }
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .controlSize(.small)
+                .buttonStyle(.bordered)
+                .disabled(isGenerating || remaining == 0)
+            }
             if let end = Calendar.current.date(byAdding: .day, value: 1, to: start) {
                 Text("Until \(end.formatted(.dateTime.weekday(.wide).hour().minute()))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if let window = checklist.windows[key] {
+            if let window = checklist.windows[key], window.isGenerated {
                 ForEach(window.items) { item in
                     let checked = window.checked.contains(item.id)
                     Button {
                         checklist.toggle(item, in: key)
                     } label: {
-                        Label(item.action, systemImage: checked ? "checkmark.circle.fill" : "circle")
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Label {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.action)
+                                if let evidence = item.evidence {
+                                    Text(evidence)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        } icon: {
+                            Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(checked ? .isSelected : [])
                 }
-                Text(window.checked.isEmpty ? "Complete any item for +1 bonus point." : "+1 bonus point earned")
+                Text(window.bonusEarned ? "+1 bonus point earned" : "Complete any item for +1 bonus point.")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(DrJayTheme.primary)
+                if isGenerating { ProgressView("Refreshing…").font(.caption) }
             } else {
-                ProgressView("Preparing your checklist…")
-                    .font(.caption)
+                if isGenerating { ProgressView("Preparing your checklist…").font(.caption) }
             }
+            if let failure = checklist.failures[key], !isGenerating {
+                Text(failure).font(.caption).foregroundStyle(.secondary)
+            }
+            Text(remaining == 0 ? "Refreshes reset at midnight." : "\(remaining) of 2 refreshes left today.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .font(.subheadline)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -46,8 +78,11 @@ struct ImprovementChecklistCard: View {
             while !Task.isCancelled {
                 now = .now
                 await DayCoordinator.shared.prepareImprovementChecklist(now: now)
-                let next = Calendar.current.date(byAdding: .day, value: 1, to: ImprovementChecklist.start(for: now))
-                let delay = max(1, next?.timeIntervalSinceNow ?? 60)
+                let calendar = Calendar.current
+                let noon = calendar.date(byAdding: .day, value: 1, to: ImprovementChecklist.start(for: now))
+                let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
+                let next = [noon, midnight].compactMap { $0 }.min() ?? now.addingTimeInterval(60)
+                let delay = max(1, next.timeIntervalSinceNow)
                 do { try await Task.sleep(for: .seconds(delay)) }
                 catch { return }
             }
@@ -59,24 +94,64 @@ struct AdvancedPatternCard: View {
     let logs: [DailyLog]
     let settings: AppSettings
     var useModelRanking = true
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(AdvancedPreferences.insightsModel, store: AppConfig.sharedDefaults) private var model = ""
+    @AppStorage(AppConfig.DefaultsKey.dailyStepSource, store: AppConfig.sharedDefaults) private var stepSource = DailyStepSource.appleHealth
     @State private var analysis: AdvancedAnalysis?
     @State private var ranked: [AdvancedAnalysis.Association] = []
+    @State private var stepRevision = 0
+
+    private struct DayInput: Equatable {
+        let date: Date
+        let sleep: Double?
+        let water: Int
+        let waterGoal: Int
+        let waterCheckIn: Bool
+        let exercise: [ExerciseEntry]?
+        let food: [FoodEntry]?
+        let wearable: WearableDaySummary?
+    }
+
+    private struct Input: Equatable {
+        let days: [DayInput]
+        let model: String
+        let stepSource: DailyStepSource
+        let stepRevision: Int
+        let stepGoal: Int
+        let movementGoal: Int
+        let profile: DailyScoreProfile
+        let scenePhase: ScenePhase
+    }
+
+    private var input: Input {
+        let days = logs.map { log in
+            DayInput(date: log.date, sleep: log.sleepHours, water: log.waterBottlesLogged, waterGoal: log.waterGoalBottles,
+                     waterCheckIn: log.checkIns.contains { $0.kind == .water }, exercise: log.exerciseEntries,
+                     food: log.foodEntries, wearable: log.wearableSummary)
+        }
+        return Input(days: days, model: model, stepSource: stepSource, stepRevision: stepRevision,
+                     stepGoal: settings.stepGoal, movementGoal: settings.movementGoalMinutes, profile: settings.dailyScoreProfile,
+                     scenePhase: scenePhase)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Goals & Wearable Patterns", systemImage: "waveform.path")
+            Label("Patterns", systemImage: "waveform.path")
                 .font(.headline)
             if let analysis {
                 if analysis.associations.isEmpty && analysis.changes.isEmpty {
-                    Text("More days with both goal logs and wearable readings will help reveal patterns.")
+                    let goalDays = analysis.days.filter { !$0.goals.isEmpty }.count
+                    let wearableDays = analysis.days.filter { $0.wearable != nil }.count
+                    Text("\(goalDays) days with goal logs · \(wearableDays) days with band readings")
+                        .font(.caption)
+                    Text("There isn’t enough comparable data to show a pattern yet.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(analysis.changes.prefix(3)) { change in
                     VStack(alignment: .leading, spacing: 3) {
                         Text(change.day, format: .dateTime.month(.abbreviated).day())
                             .font(.caption.weight(.semibold))
-                        Text(change.description + " Check the recorded readings and look for the pattern again over time.")
+                        Text(change.description)
                     }
                 }
                 ForEach(ranked.prefix(3)) { association in
@@ -84,8 +159,6 @@ struct AdvancedPatternCard: View {
                     Text(association.goal.title)
                         .font(.subheadline.weight(.semibold))
                     Text(association.description)
-                    Text(action(for: association.goal))
-                        .foregroundStyle(.secondary)
                 }
                 if !analysis.associations.isEmpty || !analysis.changes.isEmpty {
                     Text("These are observations from your logs. Timing, activity, and band measurement can affect readings.")
@@ -100,7 +173,11 @@ struct AdvancedPatternCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .clinicalCard()
-        .task(id: model) {
+        .onReceive(NotificationCenter.default.publisher(for: .healthStepCountDidChange)) { _ in
+            if stepSource == .appleHealth { stepRevision += 1 }
+        }
+        .task(id: input) {
+            guard scenePhase == .active else { return }
             let result = await ActivityMapSession.analysis(logs: logs, settings: settings)
             guard !Task.isCancelled else { return }
             analysis = result
@@ -130,15 +207,6 @@ struct AdvancedPatternCard: View {
         }
     }
 
-    private func action(for goal: ActivityMapGoal) -> String {
-        switch goal {
-        case .sleep: "Try a consistent wind-down time and keep logging sleep."
-        case .water: "Keep your bottle visible and log what you drink."
-        case .food: "Plan one meal ahead and keep logging meals consistently."
-        case .steps: "Pick a short route you can comfortably repeat and keep tracking steps."
-        case .exercise: "Plan a movement break you already enjoy and log it when you do it."
-        }
-    }
 }
 
 @MainActor
@@ -148,6 +216,7 @@ enum WearablePatternNotifications {
     static let pendingOpen = "advanced.pendingActivityMap"
     static let openActivityMap = Notification.Name("openActivityMapRequested")
     private static var sending = false
+    private static var lastReview: Date?
 
     static func review(_ days: [AdvancedAnalysis.Day], now: Date = .now) async {
         let defaults = AppConfig.sharedDefaults
@@ -156,15 +225,24 @@ enum WearablePatternNotifications {
         sending = true
         defer { sending = false }
         let current = await Task.detached(priority: .utility) { AdvancedAnalysis.build(days, now: now).changes }.value
-        guard current.contains(where: { Calendar.current.isDate($0.day, inSameDayAs: now) }),
+        let candidates = current.filter { Calendar.current.isDate($0.day, inSameDayAs: now) }
+        guard !candidates.isEmpty,
+              lastReview.map({ now.timeIntervalSince($0) >= 30 * 60 }) ?? true,
               defaults.bool(forKey: AdvancedPreferences.patternNotifications) else { return }
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional,
               defaults.bool(forKey: AdvancedPreferences.patternNotifications) else { return }
+        guard let provider = AdvancedPreferences.provider(for: AdvancedPreferences.insightsModel) else { return }
+        lastReview = now
+        let context = candidates.map { "\($0.id): \($0.description)" }.joined(separator: "\n")
+        guard let ranking = try? await AdvancedModel.rank(candidates.map(\.id), context: context, provider: provider),
+              matchesReview(ranking, candidates: candidates),
+              !Task.isCancelled, Calendar.current.isDateInToday(now),
+              defaults.bool(forKey: AdvancedPreferences.patternNotifications) else { return }
         let content = UNMutableNotificationContent()
-        content.title = "New Activity Map observation"
-        content.body = "Some wearable readings differ from your recent pattern. Open Activity Map to review the context."
+        content.title = "New Activity Map finding"
+        content.body = "Today’s wearable pattern is ready to review in Activity Map."
         content.userInfo = [AppConfig.UserInfoKey.destination: destination]
         do {
             try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
@@ -172,5 +250,9 @@ enum WearablePatternNotifications {
         } catch {
             AppLogger.report(error, operation: "Send wearable pattern notification", logger: AppLogger.notifications)
         }
+    }
+
+    static func matchesReview(_ ranking: [String], candidates: [AdvancedAnalysis.Change]) -> Bool {
+        ranking.contains { id in candidates.contains { $0.id == id } }
     }
 }

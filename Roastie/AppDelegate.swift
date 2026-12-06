@@ -99,6 +99,16 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         let notificationIdentifier = response.notification.request.identifier
         let content = response.notification.request.content
         if actionIdentifier == UNNotificationDefaultActionIdentifier,
+           let destination = content.userInfo[AppConfig.UserInfoKey.destination] as? String,
+           let reminder = NotificationManager.EveningReminder(rawValue: destination) {
+            AppConfig.sharedDefaults.set(reminder.rawValue, forKey: AppConfig.DefaultsKey.pendingEveningReminder)
+            completionHandler()
+            Task { @MainActor in
+                NotificationCenter.default.post(name: NotificationManager.EveningReminder.openRequested, object: nil)
+            }
+            return
+        }
+        if actionIdentifier == UNNotificationDefaultActionIdentifier,
            content.userInfo[AppConfig.UserInfoKey.destination] as? String == "activityMap" {
             completionHandler()
             Task { @MainActor in

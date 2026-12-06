@@ -4,6 +4,31 @@ import XCTest
 final class ActivityMapTests: XCTestCase {
     private let date = Date(timeIntervalSince1970: 1_800_000_000)
 
+    func testGoalInsightsIncludeEveryVerticalRegardlessOfMapGroup() {
+        let days: [[ActivityMapGoal: Double]] = [
+            [.sleep: 0.96, .water: 1, .food: 0.92, .steps: 0.85, .exercise: 0.8],
+            [.sleep: 1, .steps: 0.92],
+        ]
+        let insights = ActivityMap.insights(for: days)
+        XCTAssertEqual(insights.map(\.goal), ActivityMapGoal.allCases)
+        XCTAssertEqual(insights.first { $0.goal == .water }?.recorded, 1)
+        XCTAssertEqual(insights.first { $0.goal == .steps }?.nearGoal, 1)
+        XCTAssertNil(ActivityMap.insights(for: [[.sleep: 1]]).first { $0.goal == .food }?.average)
+    }
+
+    func testActivityMapMakesIdentifiersReadableInSavedAndGeneratedProse() throws {
+        let note = ActivityMap.Note(focus: .onTrack, text: "onTrack days were the most common",
+                                    source: "Test", elapsedSeconds: nil)
+        XCTAssertEqual(note.displayText, "On track days were the most common.")
+        let deepDive = try ActivityMapDeepDive.decode("""
+            {"what":"your hydration was onTrack","why":"the recent logs were consistent","how":"keep logging water"}
+            """)
+        XCTAssertTrue(deepDive.isComplete)
+        XCTAssertEqual(deepDive.sections.map(\.text), [
+            "Your hydration was on track.", "The recent logs were consistent.", "Keep logging water."
+        ])
+    }
+
     func testPersonalBaselineRequiresTwoComparableSlots() {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: date)
@@ -25,6 +50,99 @@ final class ActivityMapTests: XCTestCase {
         let previous = calendar.date(byAdding: .day, value: -1, to: noon)
         XCTAssertEqual(ImprovementChecklist.start(for: noon.addingTimeInterval(-1)), previous)
         XCTAssertEqual(ImprovementChecklist.start(for: noon), noon)
+    }
+
+    @MainActor
+    func testChecklistRequiresModelSelectionsForEverySlot() {
+        let catalog = [
+            ImprovementChecklist.Item(id: "walk", goal: .steps, action: "Walk"),
+            ImprovementChecklist.Item(id: "errand", goal: .steps, action: "Errand"),
+            ImprovementChecklist.Item(id: "bottle", goal: .water, action: "Bottle")
+        ]
+        let goals: [ActivityMapGoal] = [.steps, .steps, .water]
+        XCTAssertNil(ImprovementChecklist.items(from: [], for: goals, catalog: catalog))
+        XCTAssertNil(ImprovementChecklist.items(from: ["walk", "walk", "bottle"], for: goals, catalog: catalog))
+        XCTAssertEqual(ImprovementChecklist.items(from: ["errand", "unknown", "walk", "bottle"],
+                                                   for: goals, catalog: catalog)?.map(\.id), ["errand", "walk", "bottle"])
+    }
+
+    @MainActor
+    func testChecklistRefreshLimitPersistsAndResetsOnAnotherDate() throws {
+        var usage = ImprovementChecklist.RefreshUsage()
+        XCTAssertTrue(usage.consume(on: "2026-12-06"))
+        XCTAssertTrue(usage.consume(on: "2026-12-06"))
+        let data = try JSONEncoder().encode(usage)
+        var restored = try JSONDecoder().decode(ImprovementChecklist.RefreshUsage.self, from: data)
+        XCTAssertEqual(restored.remaining(on: "2026-12-06"), 0)
+        XCTAssertFalse(restored.consume(on: "2026-12-06"))
+        XCTAssertEqual(restored.remaining(on: "2026-12-07"), 2)
+        XCTAssertTrue(restored.consume(on: "2026-12-07"))
+        XCTAssertEqual(restored.remaining(on: "2026-12-07"), 1)
+    }
+
+    @MainActor
+    func testChecklistReplacesLegacyActionsAndUsesActualRemainingProgress() throws {
+        let legacy = ImprovementChecklist.Window(items: [], checked: ["old"], source: "Gemma 4 E2B")
+        let decoded = try JSONDecoder().decode(ImprovementChecklist.Window.self, from: JSONEncoder().encode(legacy))
+        XCTAssertFalse(decoded.isGenerated)
+        XCTAssertTrue(decoded.bonusEarned)
+        let recent = AdvancedAnalysis.Day(date: date, goals: [.sleep: 0.5], wearable: nil)
+        let items = ImprovementChecklist.candidates(today: [.steps: 0.975, .exercise: 0.9, .water: 1],
+                                                     recent: [recent],
+                                                     settings: AppSettings(bottleSizeMl: 650, stepGoal: 8_000, movementGoalMinutes: 30))
+        XCTAssertEqual(items.count, 20)
+        XCTAssertTrue(items.contains { $0.goal == .steps && $0.action.contains("200 steps") })
+        XCTAssertTrue(items.contains { $0.goal == .exercise && $0.action.contains("3 minutes") })
+        XCTAssertTrue(items.contains { $0.goal == .water && $0.action.contains("650 mL") })
+        XCTAssertTrue(items.contains { $0.goal == .sleep && $0.evidence?.contains("1 of 1") == true })
+    }
+
+    @MainActor
+    func testMedGemmaChecklistWhenModelIsInstalled() async throws {
+        try XCTSkipUnless(BrainDumpModelArtifact.medGemma.hasVerifiedInstallation)
+        let goals: [ActivityMapGoal] = [.steps, .exercise, .steps, .water, .sleep]
+        let catalog = ImprovementChecklist.candidates(today: [.steps: 0.52, .exercise: 0.5, .water: 0.75, .sleep: 0.8],
+                                                       recent: [], settings: AppSettings()).filter { goals.contains($0.goal) }
+        let items = try await ImprovementChecklist.choose(goals: goals, catalog: catalog,
+                                                           context: "Profile: Movement Focus", provider: .medGemma)
+        let selected = try XCTUnwrap(items, "MedGemma returned an incomplete checklist.")
+        XCTAssertEqual(selected.map(\.goal), goals)
+        XCTAssertEqual(Set(selected.map(\.id)).count, 5)
+    }
+
+    func testGemmaE2BStillRunsWhenModelIsInstalled() async throws {
+        try XCTSkipUnless(BrainDumpModelArtifact.e2b.hasVerifiedInstallation)
+        let reply = try await GemmaBrainDumpService.shared.interpretActivityMap(
+            "Reply with the word READY.", instructions: "Follow the requested response format.", provider: .gemma,
+            thinking: false
+        )
+        XCTAssertTrue(reply.uppercased().contains("READY"))
+        await GemmaBrainDumpService.shared.unload(artifact: .e2b)
+    }
+
+    @MainActor
+    func testNotificationRequiresModelToReturnAnObservedFinding() {
+        let finding = AdvancedAnalysis.Change(vital: .pulse, day: date, higher: true, slots: 2)
+        XCTAssertFalse(WearablePatternNotifications.matchesReview([], candidates: [finding]))
+        XCTAssertFalse(WearablePatternNotifications.matchesReview(["invented-id"], candidates: [finding]))
+        XCTAssertTrue(WearablePatternNotifications.matchesReview([finding.id], candidates: [finding]))
+    }
+
+    func testMedGemmaAuthorizationRequiresSignedFileWithIntegrityMetadata() throws {
+        let checksum = String(repeating: "a", count: 64)
+        let url = "https://cas-bridge.xethub.hf.co/xet-bridge-us/model?signature=fixture"
+        let headers = ["Location": url, "X-Linked-ETag": "\"\(checksum)\"", "X-Linked-Size": "4692606976"]
+        func response(_ status: Int, _ fields: [String: String]) -> HTTPURLResponse {
+            HTTPURLResponse(url: MedGemmaDownload.fileURL, statusCode: status, httpVersion: nil, headerFields: fields)!
+        }
+        let authorized = try MedGemmaDownload.downloadDetails(from: response(302, headers))
+        XCTAssertEqual(authorized.url.absoluteString, url)
+        XCTAssertEqual(authorized.checksum, checksum)
+        XCTAssertThrowsError(try MedGemmaDownload.downloadDetails(from: response(401, [:])))
+        XCTAssertThrowsError(try MedGemmaDownload.downloadDetails(from: response(302, ["Location": url])))
+        var wrongHost = headers
+        wrongHost["Location"] = "https://example.com/wrong-file"
+        XCTAssertThrowsError(try MedGemmaDownload.downloadDetails(from: response(302, wrongHost)))
     }
 
     func testMovementPairsWithFollowingMorningAndRequiresCoverage() {

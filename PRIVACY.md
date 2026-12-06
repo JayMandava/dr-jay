@@ -10,7 +10,9 @@ Presence is optional. Its categories, minutes, dates, and notes persist in histo
 
 Activity Map saves a snapshot of day-level goal progress and its interpretation on this device. The on-device model receives group-level goal statistics, without individual day records or free-text logs. The saved map is excluded from backups and cleared by Reset App Data.
 
-Advanced Analysis compares recorded goal progress with daily wearable patterns on this device. The selected on-device models can rank calculated observations and approved checklist actions using goal summaries and paired statistics. The optional Improvement Checklist saves actions and checkmarks locally, outside exported backups. Optional wearable pattern notifications use repeated differences from recent readings at similar times. Lock-screen notifications contain a generic message. Reset App Data clears the saved checklist and advanced preferences.
+The Activity Map deep dive sends the selected on-device Insights model aggregate counts and observations across goals, activity, food, Presence, logged alcohol and cigarette entries, streaks, and device readings. It uses counts of completed checklist actions and Food Ideas followed. Free-text logs and notes are excluded. The generated report stays in the Activity Map view and is absent from exported backups.
+
+Advanced Analysis compares recorded goal progress with daily wearable patterns on this device. The selected on-device models can rank calculated observations and approved checklist actions using goal summaries and paired statistics. The optional Improvement Checklist saves model-ranked actions and checkmarks locally, outside exported backups. Optional wearable pattern notifications follow an on-device model review of repeated differences from readings at similar times. Lock-screen notifications contain a generic message. Reset App Data clears the saved checklist and advanced preferences.
 
 Your entries are not uploaded to the developer or sent to a remote AI service. Apple Foundation Models and the optional Gemma model process text on your device. Generated daily-report and insights commentary is not saved; sleep, water, and food feedback associated with logged entries may be saved in history.
 
@@ -42,7 +44,7 @@ Hidden alcohol and cigarette logging is separate from the temporary conversation
 
 ## Downloads and external links
 
-If you choose to download Gemma E2B or E4B, Dr Jay gets the model from Hugging Face and its delivery providers. Experimental MedGemma is downloaded from Hugging Face after accepting Google's terms and imported from Files for local use. The request transmits ordinary connection information, such as your IP address and requested file, to those services. It does not include your health records or Brain Dump text. Downloaded models, temporary download files, and local model caches are stored separately from your entries and excluded from device backups where controlled by the app.
+If you choose to download Gemma E2B or E4B, Dr Jay gets the model from Hugging Face and its delivery providers. Experimental MedGemma is available after accepting Google’s terms on Hugging Face. You can import the file from Files or enter a read token to authorize an in-app download. Dr Jay sends the token only to Hugging Face for authorization and doesn’t store it. Download requests transmit ordinary connection information, such as your IP address and requested file. They don’t include your health records or Brain Dump text. Downloaded models, temporary download files, and local model caches are stored separately from your entries and excluded from device backups where controlled by the app.
 
 Opening the public policy, source repository, or other external links connects to the relevant website under that site's privacy practices. No personal entries are attached to those links.
 

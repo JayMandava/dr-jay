@@ -4,6 +4,27 @@ import XCTest
 @testable import Roastie
 
 final class NotificationManagerTests: XCTestCase {
+    func testEveningRemindersOnlyScheduleOneOccurrenceOnTheGenerationDay() throws {
+        let calendar = Calendar.current
+        let now = try XCTUnwrap(calendar.date(bySettingHour: 15, minute: 0, second: 0, of: .now))
+        let evening = try XCTUnwrap(calendar.date(bySettingHour: 18, minute: 0, second: 0, of: now))
+        var identifiers = Set<String>()
+        for reminder in NotificationManager.EveningReminder.allCases {
+            XCTAssertNil(reminder.request(generatedToday: false, now: now, calendar: calendar))
+            XCTAssertNil(reminder.request(generatedToday: true, now: evening, calendar: calendar))
+            XCTAssertNil(reminder.request(generatedToday: true, now: evening.addingTimeInterval(60), calendar: calendar))
+            let request = try XCTUnwrap(reminder.request(generatedToday: true, now: now, calendar: calendar))
+            let trigger = try XCTUnwrap(request.trigger as? UNCalendarNotificationTrigger)
+            XCTAssertEqual(trigger.dateComponents.hour, 18)
+            XCTAssertEqual(trigger.dateComponents.minute, 0)
+            XCTAssertEqual(trigger.dateComponents.day, calendar.component(.day, from: now))
+            XCTAssertFalse(trigger.repeats)
+            XCTAssertTrue(identifiers.insert(request.identifier).inserted)
+            XCTAssertEqual(request.identifier, reminder.request(generatedToday: true, now: now, calendar: calendar)?.identifier)
+            XCTAssertEqual(request.content.userInfo[AppConfig.UserInfoKey.destination] as? String, reminder.rawValue)
+        }
+    }
+
     func testRefreshedCheckInsReplaceEachWindowWithTheLatestTotals() throws {
         let now = try XCTUnwrap(Calendar.current.date(bySettingHour: 0, minute: 0, second: 0, of: .now))
         let settings = AppSettings()

@@ -28,6 +28,8 @@ struct SettingsView: View {
     @AppStorage(AdvancedPreferences.checklistEnabled, store: AppConfig.sharedDefaults) private var checklistEnabled = false
     @AppStorage(AdvancedPreferences.patternNotifications, store: AppConfig.sharedDefaults) private var patternNotifications = false
     @State private var showMedGemmaImporter = false
+    @State private var showMedGemmaDownload = false
+    @State private var medGemmaToken = ""
 
     var body: some View {
         NavigationStack {
@@ -144,7 +146,10 @@ struct SettingsView: View {
                     advancedModelPicker("Insights model", selection: $insightsModel)
                     advancedModelPicker("Checklist model", selection: $checklistModel)
                     Toggle("Improvement Checklist", isOn: $checklistEnabled)
-                        .onChange(of: checklistEnabled) { _, _ in AppDelegate.scheduleImprovementRefresh() }
+                        .onChange(of: checklistEnabled) { _, _ in
+                            AppDelegate.scheduleImprovementRefresh()
+                            Task { await NotificationManager.syncEveningReminder(.checklist) }
+                        }
                     Toggle("Wearable pattern notifications", isOn: $patternNotifications)
                         .onChange(of: patternNotifications) { _, enabled in
                             if enabled { Task { _ = await NotificationManager.requestAuthorization() } }
@@ -432,18 +437,53 @@ struct SettingsView: View {
                     .foregroundStyle(DrJayTheme.roast)
             }
             if download.artifact == .medGemma {
-                Link(destination: BrainDumpModelArtifact.medGemmaDownloadPage) {
-                    Label("Download MedGemma (Experimental) · 4.69 GB", systemImage: "arrow.down.circle")
-                }
-                Button("Import downloaded MedGemma", systemImage: "square.and.arrow.down") {
-                    showMedGemmaImporter = true
+                Button("Set Up MedGemma (Experimental)", systemImage: "arrow.down.circle") {
+                    showMedGemmaDownload = true
                 }
                 .disabled(brainDumpModels.hasDownloadInProgress)
-                .fileImporter(isPresented: $showMedGemmaImporter, allowedContentTypes: [UTType(filenameExtension: "litertlm") ?? .data]) { result in
-                    guard case .success(let url) = result else { return }
-                    download.importModel(from: url)
+                .sheet(isPresented: $showMedGemmaDownload, onDismiss: { medGemmaToken = "" }) {
+                    NavigationStack {
+                        Form {
+                            Section {
+                                Link("1. Sign in and accept access", destination: BrainDumpModelArtifact.medGemmaDownloadPage)
+                                Link("2. Download MedGemma · 4.69 GB", destination: MedGemmaDownload.fileURL.appending(queryItems: [
+                                    URLQueryItem(name: "download", value: "true")
+                                ]))
+                                Button("3. Install from Files", systemImage: "folder") {
+                                    showMedGemmaImporter = true
+                                }
+                                .fileImporter(isPresented: $showMedGemmaImporter, allowedContentTypes: [.item]) { result in
+                                    guard case .success(let url) = result else { return }
+                                    showMedGemmaDownload = false
+                                    download.importModel(from: url)
+                                }
+                            } footer: {
+                                Text("Wait for the browser download to finish, then choose medgemma-2-e4b-it.litertlm in Downloads.")
+                            }
+                            DisclosureGroup("Download in Dr Jay with a token") {
+                                Link("Create a token with read access", destination: URL(string: "https://huggingface.co/settings/tokens")!)
+                                SecureField("Hugging Face token", text: $medGemmaToken)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                Button("Start In-App Download") {
+                                    let token = medGemmaToken
+                                    medGemmaToken = ""
+                                    showMedGemmaDownload = false
+                                    download.download(medGemmaToken: token)
+                                }
+                                .disabled(medGemmaToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                        }
+                        .navigationTitle("Set Up MedGemma")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Done") { showMedGemmaDownload = false }
+                            }
+                        }
+                    }
                 }
-                SettingsFootnote("Accept Google’s terms, then choose medgemma-2-e4b-it.litertlm from Files. Google recommends a device with at least 12 GB of memory.")
+                SettingsFootnote("Google recommends a device with at least 12 GB of memory.")
             } else {
                 Button {
                     download.download()

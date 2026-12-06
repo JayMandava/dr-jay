@@ -15,6 +15,70 @@ enum NotificationManager {
         "daily.summary.\(dayKey)"
     }
 
+    enum EveningReminder: String, CaseIterable {
+        case surroundings = "evening.surroundings"
+        case checklist = "evening.checklist"
+
+        static let openRequested = Notification.Name("openEveningReminderRequested")
+
+        func identifier(for day: String) -> String { "\(rawValue).\(day)" }
+
+        func request(generatedToday: Bool, now: Date, calendar: Calendar = .current) -> UNNotificationRequest? {
+            guard generatedToday,
+                  let evening = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: now),
+                  evening > now else { return nil }
+            let content = UNMutableNotificationContent()
+            switch self {
+            case .surroundings:
+                content.title = "Revisit your Food Ideas"
+                content.body = "Open today’s ideas and pick one that fits your evening."
+            case .checklist:
+                content.title = "Revisit your Improvement Checklist"
+                content.body = "Check today’s recommendations and choose one step you can take this evening."
+            }
+            content.sound = .default
+            content.userInfo = [AppConfig.UserInfoKey.destination: rawValue]
+            let trigger = UNCalendarNotificationTrigger(
+                dateMatching: calendar.dateComponents([.year, .month, .day, .hour, .minute], from: evening),
+                repeats: false
+            )
+            return UNNotificationRequest(identifier: identifier(for: now.dayKey), content: content, trigger: trigger)
+        }
+    }
+
+    @MainActor
+    static func recordSurroundingsIdeasGenerated(now: Date = .now) async {
+        let defaults = AppConfig.sharedDefaults
+        defaults.set(now.dayKey, forKey: AppConfig.DefaultsKey.surroundingsIdeasDay)
+        await syncEveningReminder(.surroundings)
+    }
+
+    @MainActor
+    static func syncEveningReminder(_ reminder: EveningReminder) async {
+        let now = Date.now
+        let day = now.dayKey
+        let defaults = AppConfig.sharedDefaults
+        let eligible: Bool
+        switch reminder {
+        case .surroundings:
+            eligible = SharedStore.loadSettings().surroundingsAwarenessEnabled
+                && defaults.string(forKey: AppConfig.DefaultsKey.surroundingsIdeasDay) == day
+        case .checklist:
+            eligible = defaults.bool(forKey: AdvancedPreferences.checklistEnabled)
+                && ImprovementChecklist.shared.windows[day]?.isGenerated == true
+        }
+        let center = UNUserNotificationCenter.current()
+        guard let request = reminder.request(generatedToday: eligible, now: now) else {
+            center.removePendingNotificationRequests(withIdentifiers: [reminder.identifier(for: day)])
+            return
+        }
+        do {
+            try await center.add(request)
+        } catch {
+            AppLogger.report(error, operation: "Schedule evening reminder", logger: AppLogger.notifications)
+        }
+    }
+
     static func checkInDayKey(content: UNNotificationContent, identifier: String, kind: CheckKind) -> String? {
         let parts = identifier.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3, parts[0] == kind.rawValue, CheckInWindow(rawValue: String(parts[1])) != nil else { return nil }
@@ -103,6 +167,9 @@ enum NotificationManager {
         await scheduleCheckIns(settings: settings, days: 7, summary: dayKey == Date.now.dayKey ? dailySummaryInput : nil)
         await scheduleDailySummaries(input: dayKey == Date.now.dayKey ? dailySummaryInput : nil, settings: settings)
         await scheduleBackupReminder()
+        for reminder in EveningReminder.allCases {
+            await syncEveningReminder(reminder)
+        }
     }
 
     @MainActor

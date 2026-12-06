@@ -44,12 +44,41 @@ struct ActivityMap: Codable, Sendable {
         let elapsedSeconds: Double?
 
         var displayText: String {
-            let sentence = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let first = sentence.firstIndex(where: \.isLetter) else { return sentence }
-            let end = sentence.index(after: first)
-            let punctuation = sentence.last.map { ".!?…".contains($0) } == true ? "" : "."
-            return sentence[..<first] + sentence[first].uppercased() + sentence[end...] + punctuation
+            ActivityMap.presentationSentence(text)
         }
+    }
+
+    struct GoalInsight: Identifiable, Equatable, Sendable {
+        let goal: ActivityMapGoal
+        let recorded: Int
+        let nearGoal: Int
+        let average: Double?
+        var id: ActivityMapGoal { goal }
+
+        var detail: String {
+            guard let average else { return "No comparable logs yet." }
+            let progress = average.formatted(.percent.precision(.fractionLength(0)))
+            let days = recorded == 1 ? "recorded day" : "recorded days"
+            return "\(progress) average · Near goal on \(nearGoal) of \(recorded) \(days)"
+        }
+    }
+
+    static func insights(for days: [[ActivityMapGoal: Double]]) -> [GoalInsight] {
+        ActivityMapGoal.allCases.map { goal in
+            let values = days.compactMap { $0[goal] }.filter(\.isFinite)
+            return GoalInsight(goal: goal, recorded: values.count, nearGoal: values.filter { $0 >= 0.9 }.count,
+                               average: values.isEmpty ? nil : values.reduce(0, +) / Double(values.count))
+        }
+    }
+
+    static func presentationSentence(_ text: String) -> String {
+        let sentence = text.replacingOccurrences(of: #"\bon[_-]?track\b"#, with: "on track",
+                                                  options: [.regularExpression, .caseInsensitive])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = sentence.firstIndex(where: \.isLetter) else { return sentence }
+        let end = sentence.index(after: first)
+        let punctuation = sentence.last.map { ".!?…".contains($0) } == true ? "" : "."
+        return sentence[..<first] + sentence[first].uppercased() + sentence[end...] + punctuation
     }
 
     let points: [Point]

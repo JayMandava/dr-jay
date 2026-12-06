@@ -16,6 +16,10 @@ struct SurroundingsFoodIdeasSheet: View {
                        let suggestion = SurroundingsSuggestion.make(weather: snapshot, now: .now) {
                         let ideas = suggestion.foodPointers(in: snapshot.region, on: .now)
                         foodIdeas(ideas)
+                            .task(id: ideas) {
+                                guard !ideas.isEmpty else { return }
+                                await NotificationManager.recordSurroundingsIdeasGenerated()
+                            }
                     } else if weather.isLoading {
                         ProgressView("Finding food ideas…")
                             .frame(maxWidth: .infinity, alignment: .leading)

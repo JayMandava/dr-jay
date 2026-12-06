@@ -45,9 +45,16 @@ struct ActivityMapSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
+                    NavigationLink {
+                        ActivityMapDeepDiveView(logs: logs, settings: settings)
+                    } label: {
+                        Label("Advanced Analysis", systemImage: "chart.bar.doc.horizontal")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
                     if let map = session.saved {
                         mapCard(map)
-                        patternCard(map)
+                        goalInsightsCard(map)
                     }
                     AdvancedPatternCard(logs: logs, settings: settings, useModelRanking: false)
                     if session.isGenerating {
@@ -103,7 +110,7 @@ struct ActivityMapSheet: View {
             ActivityMapCanvas(points: map.points, focus: highlightedGroup ?? map.note.focus, selection: $selection)
                 .id(map.generatedAt)
 
-            Text("Drag to rotate, pinch to zoom, or tap a day.")
+            Text("Drag to rotate, pinch to zoom, or tap a day. The colors highlight each day’s biggest gap.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -174,17 +181,28 @@ struct ActivityMapSheet: View {
         .clinicalCard()
     }
 
-    private func patternCard(_ map: ActivityMap) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Insight", systemImage: "sparkle.magnifyingglass")
+    private func goalInsightsCard(_ map: ActivityMap) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Goal Insights", systemImage: "sparkle.magnifyingglass")
+                .font(.headline)
+            ForEach(ActivityMap.insights(for: map.points.map(\.day.progress))) { insight in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(insight.goal.title).font(.subheadline.weight(.semibold))
+                    Text(insight.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Text("Near goal means 90% or more on a recorded day.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Divider()
+            Text("Map highlight")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(map.note.focus.tint)
-            Text(map.note.focus.title).font(.headline)
-            Text(map.note.displayText).font(.subheadline)
-            let source = map.note.elapsedSeconds.map {
-                "\(map.note.source) · \($0.formatted(.number.precision(.fractionLength(1)))) s"
-            } ?? map.note.source
-            Text("\(source) · Saved \(map.generatedAt.formatted(date: .abbreviated, time: .shortened))")
+            Text(map.note.displayText)
+                .font(.subheadline)
+            Text("Map updated \(map.generatedAt.formatted(date: .abbreviated, time: .shortened))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

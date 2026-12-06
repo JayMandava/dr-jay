@@ -782,6 +782,8 @@ final class DayCoordinator {
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableSleepImport)
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableWorkoutImport)
         AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.dailyStepSource)
+        AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.surroundingsIdeasDay)
+        AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.pendingEveningReminder)
 
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
@@ -803,11 +805,11 @@ final class DayCoordinator {
 
     // MARK: - Backup / restore
 
-    func prepareImprovementChecklist(now: Date = .now) async {
+    func prepareImprovementChecklist(now: Date = .now, refresh: Bool = false) async {
         guard AppConfig.sharedDefaults.bool(forKey: AdvancedPreferences.checklistEnabled) else { return }
         do {
             let logs = try context.fetch(FetchDescriptor<DailyLog>())
-            await ImprovementChecklist.shared.ensure(logs: logs, settings: SharedStore.loadSettings(), now: now)
+            await ImprovementChecklist.shared.ensure(logs: logs, settings: SharedStore.loadSettings(), now: now, refresh: refresh)
         } catch {
             AppLogger.report(error, operation: "Read history for improvement checklist", logger: AppLogger.persistence)
         }

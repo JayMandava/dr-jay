@@ -146,6 +146,7 @@ final class BrainDumpModelDownload {
     func importModel(from url: URL) {
         guard artifact == .medGemma, state != .verifying, state != .downloading else { return }
         state = .verifying
+        AppConfig.sharedDefaults.removeObject(forKey: artifact.downloadChecksumKey)
         validationTask = Task {
             do {
                 try artifact.prepareDirectory()
@@ -165,8 +166,28 @@ final class BrainDumpModelDownload {
         }
     }
 
-    func download() {
+    func download(medGemmaToken: String? = nil) {
         guard state != .downloading, state != .verifying else { return }
+        if artifact == .medGemma {
+            guard let medGemmaToken else { return }
+            state = .verifying
+            validationTask = Task {
+                do {
+                    let download = try await MedGemmaDownload.authorize(token: medGemmaToken)
+                    try Task.checkCancellation()
+                    try artifact.prepareDirectory()
+                    try artifact.requireFreeSpace()
+                    AppConfig.sharedDefaults.set(download.checksum, forKey: artifact.downloadChecksumKey)
+                    AppConfig.sharedDefaults.removeObject(forKey: artifact.verificationKey)
+                    state = .downloading
+                    downloadProgress = 0
+                    downloader.startOrResume(signedURL: download.url)
+                } catch {
+                    if !Task.isCancelled { state = .failed(error.localizedDescription) }
+                }
+            }
+            return
+        }
         do {
             try artifact.prepareDirectory()
             try artifact.requireFreeSpace()
@@ -186,6 +207,7 @@ final class BrainDumpModelDownload {
         await GemmaBrainDumpService.shared.unload(artifact: artifact)
         artifact.removeDownloadedFiles()
         AppConfig.sharedDefaults.removeObject(forKey: artifact.verificationKey)
+        AppConfig.sharedDefaults.removeObject(forKey: artifact.downloadChecksumKey)
         state = .notDownloaded
         downloadProgress = 0
     }
@@ -297,6 +319,8 @@ enum BrainDumpModelArtifact: CaseIterable, Identifiable, Sendable {
 
     var verificationValue: String { sha256 ?? "medgemma-import-v1" }
 
+    var downloadChecksumKey: String { verificationKey + ".downloadChecksum" }
+
     static let medGemmaDownloadPage = URL(string: "https://huggingface.co/litert-community/medgemma-2-e4b-it-litert-lm")!
 
     var downloadURL: URL {
@@ -373,6 +397,7 @@ enum BrainDumpModelArtifact: CaseIterable, Identifiable, Sendable {
     }
 
     func validate(_ url: URL) async throws {
+        let expectedDigest = sha256 ?? AppConfig.sharedDefaults.string(forKey: downloadChecksumKey)
         let verification = Task.detached(priority: .utility) {
             let values = try url.resourceValues(forKeys: [.fileSizeKey])
             guard Int64(values.fileSize ?? 0) == expectedByteCount else {
@@ -386,7 +411,7 @@ enum BrainDumpModelArtifact: CaseIterable, Identifiable, Sendable {
                 throw BrainDumpModelError.invalidSignature
             }
 
-            guard let sha256 else { return }
+            guard let expectedDigest else { return }
             try handle.seek(toOffset: 0)
             var hasher = SHA256()
             while true {
@@ -399,7 +424,7 @@ enum BrainDumpModelArtifact: CaseIterable, Identifiable, Sendable {
                 if !hasBytes { break }
             }
             let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
-            guard digest == sha256 else {
+            guard digest == expectedDigest else {
                 throw BrainDumpModelError.checksumMismatch
             }
         }
@@ -439,9 +464,11 @@ private final class BrainDumpModelDownloader: NSObject, URLSessionDownloadDelega
         super.init()
     }
 
-    func startOrResume() {
+    func startOrResume(signedURL: URL? = nil) {
         let task: URLSessionDownloadTask
-        if let resumeData = try? Data(contentsOf: artifact.resumeDataURL), !resumeData.isEmpty {
+        if let signedURL {
+            task = session.downloadTask(with: signedURL)
+        } else if let resumeData = try? Data(contentsOf: artifact.resumeDataURL), !resumeData.isEmpty {
             task = session.downloadTask(withResumeData: resumeData)
         } else {
             var request = URLRequest(url: artifact.downloadURL)
@@ -488,6 +515,10 @@ private final class BrainDumpModelDownloader: NSObject, URLSessionDownloadDelega
         didFinishDownloadingTo location: URL
     ) {
         do {
+            guard let response = downloadTask.response as? HTTPURLResponse,
+                  (200..<300).contains(response.statusCode) else {
+                throw BrainDumpModelError.downloadRejected
+            }
             try artifact.prepareDirectory()
             if FileManager.default.fileExists(atPath: artifact.stagingURL.path(percentEncoded: false)) {
                 try FileManager.default.removeItem(at: artifact.stagingURL)
@@ -507,7 +538,7 @@ private final class BrainDumpModelDownloader: NSObject, URLSessionDownloadDelega
         guard let error, (error as NSError).code != NSURLErrorCancelled else { return }
 
         let nsError = error as NSError
-        if let resumeData = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
+        if artifact != .medGemma, let resumeData = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
             try? artifact.prepareDirectory()
             try? resumeData.write(to: artifact.resumeDataURL, options: .atomic)
         }
@@ -625,11 +656,12 @@ actor GemmaBrainDumpService {
         _ = try await photoEngine(artifact: artifact, useMetal: useMetal)
     }
 
-    func interpretActivityMap(_ prompt: String, instructions: String, provider: BrainDumpModelProvider) async throws -> String {
+    func interpretActivityMap(_ prompt: String, instructions: String, provider: BrainDumpModelProvider,
+                              thinking: Bool? = nil, maxOutputTokens: Int = 384) async throws -> String {
         guard let artifact = provider.artifact else { throw CancellationError() }
         let engine = try await loadEngine(artifact: artifact, needsVision: false)
         try Task.checkCancellation()
-        let usesThinking = provider == .gemmaE4B || provider == .medGemma
+        let usesThinking = thinking ?? (provider == .gemmaE4B || provider == .medGemma)
         let conversation = try await engine.createConversation(with: ConversationConfig(
             systemMessage: Message(instructions, role: .system),
             samplerConfig: try SamplerConfig(topK: 20, topP: 0.9, temperature: 0.25, seed: 19),
@@ -637,7 +669,7 @@ actor GemmaBrainDumpService {
             automaticToolCalling: false
         ))
         let reply = try await conversation.sendMessage(
-            Message(prompt), maxOutputTokens: 384,
+            Message(prompt), maxOutputTokens: maxOutputTokens,
             thinkingConfig: ThinkingConfig(enableThinking: usesThinking, thinkingTokenBudget: 256)
         )
         return reply.toString
@@ -706,11 +738,53 @@ actor GemmaBrainDumpService {
     }
 }
 
+enum MedGemmaDownload {
+    static let fileURL = URL(string: "https://huggingface.co/litert-community/medgemma-2-e4b-it-litert-lm/resolve/077ef7b1dcf9f25bc846966d45fbe7f9264a3ddc/medgemma-2-e4b-it.litertlm")!
+
+    private final class StopRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    static func authorize(token: String) async throws -> (url: URL, checksum: String) {
+        let bearer = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard bearer.hasPrefix("hf_"), bearer.unicodeScalars.allSatisfy(CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_")).contains) else {
+            throw BrainDumpModelError.medGemmaAccessRequired
+        }
+        var request = URLRequest(url: fileURL, timeoutInterval: 30)
+        request.httpMethod = "HEAD"
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        let session = URLSession(configuration: .ephemeral, delegate: StopRedirect(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let (_, response) = try await session.data(for: request)
+        guard let response = response as? HTTPURLResponse else { throw BrainDumpModelError.downloadRejected }
+        return try downloadDetails(from: response)
+    }
+
+    static func downloadDetails(from response: HTTPURLResponse) throws -> (url: URL, checksum: String) {
+        if response.statusCode == 401 || response.statusCode == 403 { throw BrainDumpModelError.medGemmaAccessRequired }
+        guard (300..<400).contains(response.statusCode),
+              let location = response.value(forHTTPHeaderField: "Location"), let url = URL(string: location),
+              url.scheme == "https", url.user == nil, url.password == nil,
+              let host = url.host?.lowercased(), host.hasSuffix(".hf.co") || host.hasSuffix(".huggingface.co"),
+              let checksum = response.value(forHTTPHeaderField: "X-Linked-ETag")?.trimmingCharacters(in: CharacterSet(charactersIn: "\"")).lowercased(),
+              checksum.count == 64, checksum.allSatisfy({ "0123456789abcdef".contains($0) }),
+              response.value(forHTTPHeaderField: "X-Linked-Size").flatMap(Int64.init) == BrainDumpModelArtifact.medGemma.expectedByteCount else {
+            throw BrainDumpModelError.downloadRejected
+        }
+        return (url, checksum)
+    }
+}
+
 private enum BrainDumpModelError: LocalizedError {
     case insufficientStorage
     case wrongFileSize
     case invalidSignature
     case checksumMismatch
+    case medGemmaAccessRequired
+    case downloadRejected
 
     var errorDescription: String? {
         switch self {
@@ -722,6 +796,10 @@ private enum BrainDumpModelError: LocalizedError {
             "The download is not a valid LiteRT-LM model artifact."
         case .checksumMismatch:
             "The model failed its integrity check. Delete it and retry."
+        case .medGemmaAccessRequired:
+            "Accept access on the MedGemma model page, then enter a Hugging Face token with read access."
+        case .downloadRejected:
+            "The model server didn’t provide the expected file. Try the download again."
         }
     }
 }

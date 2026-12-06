@@ -19,6 +19,7 @@ struct TodayView: View {
     @State private var showPresenceSheet = false
     @State private var showBrainDump = false
     @State private var showActivityMap = false
+    @State private var scrollDestination: String?
     @State private var isLoggingWater = false
     @State private var loggedFoodResult: FoodEntry?
     @State private var foodFeedback: FoodFeedback?
@@ -199,6 +200,7 @@ struct TodayView: View {
 
                     if checklistEnabled {
                         ImprovementChecklistCard()
+                            .id(NotificationManager.EveningReminder.checklist.rawValue)
                     }
 
                     Button {
@@ -214,8 +216,10 @@ struct TodayView: View {
                     .buttonStyle(.glassProminent)
                     .tint(DrJayTheme.primary)
                 }
+                .scrollTargetLayout()
                 .padding()
             }
+            .scrollPosition(id: $scrollDestination, anchor: .top)
             .background(DrJayTheme.canvas.ignoresSafeArea())
             .navigationTitle("Dr Jay")
             .navigationBarTitleDisplayMode(.inline)
@@ -312,7 +316,7 @@ struct TodayView: View {
                     result: reportResult,
                     commentary: reportCommentary,
                     presence: PresenceSummary(entries: today?.presenceEntries ?? []),
-                    checklistBonus: improvementChecklist.windows[Date.now.dayKey]?.checked.isEmpty == false,
+                    checklistBonus: improvementChecklist.windows[Date.now.dayKey]?.bonusEarned == true,
                     isGenerating: isGeneratingReport,
                     onRegenerate: {
                         Task { await generateDailyReport() }
@@ -328,6 +332,7 @@ struct TodayView: View {
             }
             .onChange(of: settings.surroundingsAwarenessEnabled, initial: true) { _, enabled in
                 surroundingsWeather.setEnabled(enabled)
+                Task { await NotificationManager.syncEveningReminder(.surroundings) }
             }
             .modifier(SurroundingsWaterWatcher(
                 snapshot: surroundingsWeather.snapshot,
@@ -341,6 +346,7 @@ struct TodayView: View {
                 await refreshSteps()
                 presentPendingDailyReportIfNeeded()
                 openPendingActivityMap()
+                openPendingEveningReminder()
             }
             .refreshable {
                 if wearableEnabled { fit3Monitor.syncHistory() }
@@ -355,10 +361,14 @@ struct TodayView: View {
                     await refreshSteps()
                     presentPendingDailyReportIfNeeded()
                     openPendingActivityMap()
+                    openPendingEveningReminder()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: WearablePatternNotifications.openActivityMap)) { _ in
                 openPendingActivityMap()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NotificationManager.EveningReminder.openRequested)) { _ in
+                openPendingEveningReminder()
             }
             .onChange(of: wearableEnabled) { _, enabled in
                 if enabled { resumeWearableConnection() } else { fit3Monitor.stop() }
@@ -511,6 +521,22 @@ struct TodayView: View {
         guard defaults.bool(forKey: WearablePatternNotifications.pendingOpen) else { return }
         defaults.removeObject(forKey: WearablePatternNotifications.pendingOpen)
         showActivityMap = true
+    }
+
+    private func openPendingEveningReminder() {
+        let defaults = AppConfig.sharedDefaults
+        guard let destination = defaults.string(forKey: AppConfig.DefaultsKey.pendingEveningReminder),
+              let reminder = NotificationManager.EveningReminder(rawValue: destination) else { return }
+        defaults.removeObject(forKey: AppConfig.DefaultsKey.pendingEveningReminder)
+        switch reminder {
+        case .surroundings:
+            guard settings.surroundingsAwarenessEnabled else { return }
+            showFoodIdeas = true
+            surroundingsWeather.refresh()
+        case .checklist:
+            guard checklistEnabled else { return }
+            withAnimation { scrollDestination = reminder.rawValue }
+        }
     }
 
     private func refreshSteps() async {
