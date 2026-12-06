@@ -37,7 +37,7 @@ final class SurroundingsBonusPersistenceTests: XCTestCase {
     }
 
     @MainActor
-    func testDisabledDoesNothingAndWaterBonusClaimsOnlyOnceWhenGoalIsMet() async throws {
+    func testLocationGatesOnlyWaterBonusAndWaterBonusClaimsOnceWhenGoalIsMet() async throws {
         let url = try storeURL("water.store")
         let today = Date().dayKey
         var earnedAt: Date?
@@ -47,17 +47,20 @@ final class SurroundingsBonusPersistenceTests: XCTestCase {
             let coordinator = DayCoordinator(context: context)
             setAwareness(false)
             let disabledWater = await coordinator.claimSurroundingsWaterBonus()
-            let disabledFood = await coordinator.claimSurroundingsFoodPick(idea: "Idea")
             XCTAssertFalse(disabledWater)
-            XCTAssertFalse(disabledFood)
             XCTAssertTrue(try context.fetch(FetchDescriptor<DailyLog>()).isEmpty)
+            let foodWithLocationOff = await coordinator.claimSurroundingsFoodPick(idea: "Idea")
+            XCTAssertTrue(foodWithLocationOff)
+            XCTAssertEqual(try context.fetch(FetchDescriptor<DailyLog>()).first?.surroundingsFoodIdeas, ["Idea"])
 
             setAwareness(true)
             let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
             let old = DailyLog(dayKey: yesterday.dayKey, date: yesterday.startOfDay, waterGoalBottles: 4)
             old.waterBottlesLogged = 4
             context.insert(old)
-            let log = todayLog(logged: 3, in: context)
+            let log = try XCTUnwrap(context.fetch(FetchDescriptor<DailyLog>()).first { $0.dayKey == today })
+            log.waterBottlesLogged = 3
+            log.waterGoalBottles = 4
             try context.save()
             let short = await coordinator.claimSurroundingsWaterBonus()
             XCTAssertFalse(short, "three of four bottles is not the whole suggestion")

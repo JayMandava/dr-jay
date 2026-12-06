@@ -63,7 +63,8 @@ final class DayCoordinator {
     /// score or goal adjustment, and it cannot be claimed without the log to prove it.
     @discardableResult
     public func claimSurroundingsWaterBonus() async -> Bool {
-        await claimSurroundings { log, now in
+        guard SharedStore.loadSettings().surroundingsAwarenessEnabled else { return false }
+        return await claimSurroundings { log, now in
             guard log.waterGoalBottles > 0, log.waterBottlesLogged >= log.waterGoalBottles,
                   log.surroundingsBonusEarnedAt == nil else { return nil }
             log.surroundingsBonusEarnedAt = now
@@ -89,7 +90,6 @@ final class DayCoordinator {
     /// No suspension occurs before saving, so repeated taps cannot claim twice.
     private func claimSurroundings(_ apply: (DailyLog, Date) -> (() -> Void)?) async -> Bool {
         let settings = SharedStore.loadSettings()
-        guard settings.surroundingsAwarenessEnabled else { return false }
         let now = Date()
         let key = now.dayKey
         let existing: DailyLog?

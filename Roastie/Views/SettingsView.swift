@@ -135,11 +135,25 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Toggle("Surroundings Awareness", isOn: $settings.surroundingsAwarenessEnabled)
+                    Picker(
+                        "On-device model",
+                        selection: Binding(
+                            get: { brainDumpModels.selectedProvider },
+                            set: { brainDumpModels.select($0) }
+                        )
+                    ) {
+                        ForEach(brainDumpModels.primaryProviders) { provider in
+                            Text(provider.label).tag(provider)
+                        }
+                    }
+                    ForEach(brainDumpModels.downloads, id: \.artifact) { download in
+                        brainDumpModelStatus(download)
+                    }
+                    Toggle("Use Metal for Gemma photos", isOn: $foodPhotoMetal)
                 } header: {
-                    Text("Surroundings")
+                    Text("On-device Models")
                 } footer: {
-                    SettingsFootnote("Off by default. Food Ideas on Today shares your approximate location and IP address with Open-Meteo. No health logs are sent. The same area also picks food examples on your device. Details in Privacy Policy below.")
+                    SettingsFootnote("The selected model is used for photo recognition, Brain Dump, and the Daily Report. Photos fall back to CPU if Metal is unavailable.")
                 }
 
                 Section {
@@ -157,7 +171,11 @@ struct SettingsView: View {
                 } header: {
                     Text("Advanced Analysis")
                 } footer: {
-                    SettingsFootnote("Insights and Checklist default to your On-device Model selection. The Insights model also powers Activity Map. The checklist runs from noon to noon.")
+                    SettingsFootnote("Insights and Checklist default to your On-device Model selection. The Insights model powers Activity Map and Food Ideas. The checklist runs from noon to noon.")
+                }
+
+                Section {
+                    Toggle("Location Access", isOn: $settings.surroundingsAwarenessEnabled)
                 }
 
                 Section("Appearance") {
@@ -181,28 +199,6 @@ struct SettingsView: View {
                             }
                         }
                     }
-                }
-
-                Section {
-                    Picker(
-                        "On-device model",
-                        selection: Binding(
-                            get: { brainDumpModels.selectedProvider },
-                            set: { brainDumpModels.select($0) }
-                        )
-                    ) {
-                        ForEach(brainDumpModels.primaryProviders) { provider in
-                            Text(provider.label).tag(provider)
-                        }
-                    }
-                    ForEach(brainDumpModels.downloads, id: \.artifact) { download in
-                        brainDumpModelStatus(download)
-                    }
-                    Toggle("Use Metal for Gemma photos", isOn: $foodPhotoMetal)
-                } header: {
-                    Text("On-device Models")
-                } footer: {
-                    SettingsFootnote("The selected model is used for photo recognition, Brain Dump, and the Daily Report. Photos fall back to CPU if Metal is unavailable.")
                 }
 
                 Section {

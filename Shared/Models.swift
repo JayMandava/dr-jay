@@ -307,7 +307,7 @@ final class DailyLog {
     /// Superseded by `surroundingsFoodIdeas`; unused, kept so existing stores open unchanged.
     var surroundingsFoodPicks: [Int]?
     /// Text of the food ideas followed today (at most 3), so they stay checked
-    /// after the weather, and therefore the suggested list, changes.
+    /// when the suggested list changes.
     var surroundingsFoodIdeas: [String]?
 
     init(dayKey: String, date: Date, waterGoalBottles: Int) {

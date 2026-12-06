@@ -1,6 +1,6 @@
 import Foundation
 
-/// Ephemeral weather only. Never put coordinates or weather in health logs or model prompts.
+/// Ephemeral weather only. Keep raw readings and coordinates out of health logs and model prompts.
 struct SurroundingsWeather: Equatable, Sendable {
     let temperatureC: Double
     let apparentTemperatureC: Double

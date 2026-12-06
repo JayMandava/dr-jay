@@ -61,8 +61,7 @@ enum NotificationManager {
         let eligible: Bool
         switch reminder {
         case .surroundings:
-            eligible = SharedStore.loadSettings().surroundingsAwarenessEnabled
-                && defaults.string(forKey: AppConfig.DefaultsKey.surroundingsIdeasDay) == day
+            eligible = defaults.string(forKey: AppConfig.DefaultsKey.surroundingsIdeasDay) == day
         case .checklist:
             eligible = defaults.bool(forKey: AdvancedPreferences.checklistEnabled)
                 && ImprovementChecklist.shared.windows[day]?.isGenerated == true

@@ -9,6 +9,7 @@ struct TodayView: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Query(sort: \DailyLog.date, order: .reverse) private var logs: [DailyLog]
     @State private var surroundingsWeather = SurroundingsWeatherService()
+    @State private var foodIdeasResult: FoodIdeasResult?
     /// Bottles still to log when weather was last checked; in memory only.
     @State private var waterRemainingAtCheck: Int?
     @State private var showSettings = false
@@ -246,23 +247,25 @@ struct TodayView: View {
                     NavigationLink {
                         HistoryView()
                     } label: {
-                        Image(systemName: "calendar")
+                        todayToolbarIcon("calendar")
                     }
                     .accessibilityLabel("History")
                 }
-                ToolbarItemGroup(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Haptics.tap()
                         showFoodIdeas = true
-                        surroundingsWeather.refresh()
                     } label: {
-                        Image(systemName: "cloud.sun")
+                        todayToolbarIcon("fork.knife")
                     }
                     .accessibilityLabel("Food Ideas")
+                }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showSettings = true
                     } label: {
-                        Image(systemName: "gearshape")
+                        todayToolbarIcon("gearshape")
                     }
                     .accessibilityLabel("Settings")
                 }
@@ -277,6 +280,9 @@ struct TodayView: View {
             .sheet(isPresented: $showFoodIdeas) {
                 SurroundingsFoodIdeasSheet(
                     weather: surroundingsWeather,
+                    logs: logs,
+                    settings: settings,
+                    result: $foodIdeasResult,
                     foodPicks: today?.surroundingsFoodIdeas ?? [],
                     onPickFood: { await DayCoordinator.shared.claimSurroundingsFoodPick(idea: $0) }
                 )
@@ -338,7 +344,7 @@ struct TodayView: View {
             }
             .onChange(of: settings.surroundingsAwarenessEnabled, initial: true) { _, enabled in
                 surroundingsWeather.setEnabled(enabled)
-                Task { await NotificationManager.syncEveningReminder(.surroundings) }
+                foodIdeasResult = nil
             }
             .modifier(SurroundingsWaterWatcher(
                 snapshot: surroundingsWeather.snapshot,
@@ -536,13 +542,17 @@ struct TodayView: View {
         defaults.removeObject(forKey: AppConfig.DefaultsKey.pendingEveningReminder)
         switch reminder {
         case .surroundings:
-            guard settings.surroundingsAwarenessEnabled else { return }
             showFoodIdeas = true
-            surroundingsWeather.refresh()
         case .checklist:
             guard checklistEnabled else { return }
             withAnimation { scrollDestination = reminder.rawValue }
         }
+    }
+
+    private func todayToolbarIcon(_ systemImage: String) -> some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(.primary)
     }
 
     private func openPendingAnalysisAction() {

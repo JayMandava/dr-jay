@@ -36,7 +36,7 @@
 	<key>NSHealthShareUsageDescription</key>
 	<string>Dr Jay reads sleep and steps for your daily report and step trends in Insights.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>After you enable Surroundings Awareness and tap Food Ideas, Dr Jay uses your approximate area to request weather from Open-Meteo and to suggest regional food ideas on your device. No health logs are shared.</string>
+	<string>When Location is on, Food Ideas uses your approximate area to suggest food on your device. Open-Meteo receives the approximate area. Your health logs stay on your device.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

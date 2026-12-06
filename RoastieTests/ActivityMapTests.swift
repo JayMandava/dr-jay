@@ -32,6 +32,43 @@ final class ActivityMapTests: XCTestCase {
         XCTAssertNil(sparse.differenceInPoints)
     }
 
+    @MainActor
+    func testFoodIdeasUseMealHistoryWithOrWithoutOptionalLocalContext() {
+        let now = Date()
+        let log = DailyLog(dayKey: now.dayKey, date: now.startOfDay, waterGoalBottles: 4)
+        log.foodEntries = [
+            FoodEntry(text: "Rice and dal", timestamp: now, verdict: .healthy),
+        ]
+        log.surroundingsFoodIdeas = ["Chickpea wrap"]
+        let analysis = AdvancedAnalysis(days: [], associations: [], changes: [])
+        var settings = AppSettings()
+        settings.dailyScoreProfile = .foodFocus
+        let localWeather = SurroundingsWeather(temperatureC: 30, apparentTemperatureC: 31, humidityPercent: 55,
+                                               weatherCode: 0, observedAt: now, region: .southAsia)
+        let base = FoodIdea.context(logs: [log], settings: settings, analysis: analysis, weather: nil, now: now)
+        XCTAssertTrue(base.contains(settings.dailyScoreProfile.label))
+        XCTAssertTrue(base.contains("Rice and dal"))
+        XCTAssertTrue(base.contains("Chickpea wrap"))
+        XCTAssertFalse(base.contains("Optional local examples"))
+        let localized = FoodIdea.context(logs: [log], settings: settings, analysis: analysis, weather: localWeather, now: now)
+        XCTAssertTrue(localized.hasPrefix(base))
+        XCTAssertTrue(localized.contains("Optional local examples"))
+    }
+
+    func testFoodIdeasRequireThreeDistinctCompleteIdeas() throws {
+        let response = #"""
+        ```json
+        {"ideas":[{"meal":"Dal and rice","reason":"Fits your usual lunch."},
+                  {"meal":" dal and rice ","reason":"Same meal."},
+                  {"meal":"Curd and fruit","reason":"Fits your snack routine."},
+                  {"meal":"Spinach roti","reason":"Adds variety to a familiar meal."}]}
+        ```
+        """#
+        let ideas = try FoodIdea.decode(response)
+        XCTAssertEqual(try FoodIdea.validated(ideas).map(\.meal), ["Dal and rice", "Curd and fruit", "Spinach roti"])
+        XCTAssertThrowsError(try FoodIdea.validated(Array(ideas.prefix(3))))
+    }
+
     func testActivityMapMakesIdentifiersReadableInSavedAndGeneratedProse() throws {
         let note = ActivityMap.Note(focus: .onTrack, text: "onTrack days were the most common",
                                     source: "Test", elapsedSeconds: nil)
