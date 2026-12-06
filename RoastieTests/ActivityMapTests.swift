@@ -16,6 +16,22 @@ final class ActivityMapTests: XCTestCase {
         XCTAssertNil(ActivityMap.insights(for: [[.sleep: 1]]).first { $0.goal == .food }?.average)
     }
 
+    func testDeepDiveTrendComparesCompletedDaysWithoutFillingGaps() {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: date)
+        let days = [0, 1, 3, 7, 8, 10, 14, 15].map { offset in
+            let day = calendar.date(byAdding: .day, value: -offset, to: today)!
+            return AdvancedAnalysis.Day(date: day, goals: [.water: offset < 8 ? 0.9 : 0.7], wearable: nil)
+        }
+        let water = ActivityMapGoalTrend(goal: .water, days: days, period: 7, now: today)
+        XCTAssertEqual(water.samples.count, 3)
+        XCTAssertEqual(water.previousCount, 3)
+        XCTAssertEqual(water.differenceInPoints, 20)
+        XCTAssertNil(ActivityMapGoalTrend(goal: .food, days: days, period: 7, now: today).average)
+        let sparse = ActivityMapGoalTrend(goal: .water, days: Array(days.dropLast(3)), period: 7, now: today)
+        XCTAssertNil(sparse.differenceInPoints)
+    }
+
     func testActivityMapMakesIdentifiersReadableInSavedAndGeneratedProse() throws {
         let note = ActivityMap.Note(focus: .onTrack, text: "onTrack days were the most common",
                                     source: "Test", elapsedSeconds: nil)

@@ -19,6 +19,7 @@ struct TodayView: View {
     @State private var showPresenceSheet = false
     @State private var showBrainDump = false
     @State private var showActivityMap = false
+    @State private var pendingAnalysisAction: ActivityMapGoal?
     @State private var scrollDestination: String?
     @State private var isLoggingWater = false
     @State private var loggedFoodResult: FoodEntry?
@@ -91,6 +92,7 @@ struct TodayView: View {
                 LazyVStack(spacing: 20) {
                     goalRings
                         .padding(.top, 8)
+                        .id("daily-goal-rings")
 
                     GlassEffectContainer(spacing: 12) {
                         HStack(spacing: 12) {
@@ -123,6 +125,7 @@ struct TodayView: View {
                         }
                     }
                     .font(.subheadline.weight(.semibold))
+                    .id("daily-goal-logging")
 
                     if let latest = today?.checkIns.last {
                         LatestMessageCard(record: latest)
@@ -302,8 +305,11 @@ struct TodayView: View {
                     await DayCoordinator.shared.logExercise(description)
                 }
             }
-            .sheet(isPresented: $showActivityMap) {
-                ActivityMapSheet(logs: logs, settings: settings)
+            .sheet(isPresented: $showActivityMap, onDismiss: openPendingAnalysisAction) {
+                ActivityMapSheet(logs: logs, settings: settings) { goal in
+                    pendingAnalysisAction = goal
+                    showActivityMap = false
+                }
             }
             .fullScreenCover(isPresented: $showBrainDump) {
                 BrainDumpView()
@@ -536,6 +542,20 @@ struct TodayView: View {
         case .checklist:
             guard checklistEnabled else { return }
             withAnimation { scrollDestination = reminder.rawValue }
+        }
+    }
+
+    private func openPendingAnalysisAction() {
+        guard let goal = pendingAnalysisAction else { return }
+        pendingAnalysisAction = nil
+        switch goal {
+        case .sleep: showSleepSheet = true
+        case .food: showFoodSheet = true
+        case .exercise: showExerciseSheet = true
+        case .water:
+            withAnimation { scrollDestination = "daily-goal-logging" }
+        case .steps:
+            withAnimation { scrollDestination = "daily-goal-rings" }
         }
     }
 

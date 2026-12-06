@@ -36,6 +36,7 @@ struct TodayToolCard: View {
 struct ActivityMapSheet: View {
     let logs: [DailyLog]
     let settings: AppSettings
+    var onGoalAction: ((ActivityMapGoal) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var session = ActivityMapSession.shared
     @State private var selection: Date?
@@ -45,16 +46,12 @@ struct ActivityMapSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
-                    NavigationLink {
-                        ActivityMapDeepDiveView(logs: logs, settings: settings)
-                    } label: {
-                        Label("Advanced Analysis", systemImage: "chart.bar.doc.horizontal")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
                     if let map = session.saved {
                         mapCard(map)
+                        regenerateButton
                         goalInsightsCard(map)
+                    } else if session.status != nil {
+                        regenerateButton
                     }
                     AdvancedPatternCard(logs: logs, settings: settings, useModelRanking: false)
                     if session.isGenerating {
@@ -72,9 +69,13 @@ struct ActivityMapSheet: View {
                             .padding(16)
                             .clinicalCard()
                     }
-                    if session.saved != nil || session.status != nil {
-                        regenerateButton
+                    NavigationLink {
+                        ActivityMapDeepDiveView(logs: logs, settings: settings, onGoalAction: onGoalAction)
+                    } label: {
+                        Label("Advanced Analysis", systemImage: "chart.bar.doc.horizontal")
+                            .frame(maxWidth: .infinity)
                     }
+                    .buttonStyle(.borderedProminent)
                 }
                 .padding()
             }
@@ -196,12 +197,6 @@ struct ActivityMapSheet: View {
             Text("Near goal means 90% or more on a recorded day.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Divider()
-            Text("Map highlight")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(map.note.focus.tint)
-            Text(map.note.displayText)
-                .font(.subheadline)
             Text("Map updated \(map.generatedAt.formatted(date: .abbreviated, time: .shortened))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
