@@ -190,6 +190,29 @@ final class Fit3HealthRecordsTests: XCTestCase {
         XCTAssertEqual(day.waterBottlesLogged, 0)
     }
 
+    @MainActor
+    func testLateBandSleepArchivesWakeDayAndPreservesManualSleep() throws {
+        let container = try ModelContainer(for: DailyLog.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = ModelContext(container)
+        let coordinator = DayCoordinator(context: context)
+        let now = Date.now
+        let yesterday = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -1, to: now.startOfDay))
+        let earlier = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -1, to: yesterday))
+        let manual = DailyLog(dayKey: earlier.dayKey, date: earlier, waterGoalBottles: 4)
+        manual.sleepHours = 6
+        manual.sleepSource = "manual"
+        context.insert(manual)
+        try context.save()
+
+        try coordinator.archiveWearableReadings([], pastSleep: [yesterday: 8.5, earlier: 7, now.startOfDay: 1], now: now)
+        let logs = try context.fetch(FetchDescriptor<DailyLog>())
+        XCTAssertEqual(logs.count, 2)
+        XCTAssertEqual(logs.first { $0.dayKey == yesterday.dayKey }?.sleepHours, 8.5)
+        XCTAssertEqual(logs.first { $0.dayKey == yesterday.dayKey }?.sleepSource, "wearable")
+        XCTAssertEqual(manual.sleepHours, 6)
+        XCTAssertEqual(manual.sleepSource, "manual")
+    }
+
     func testRejectsUnknownFieldsTruncationDuplicateFieldsAndFutureDates() {
         let now = date(stamp)
         let payload = packet(112, fields: [2] + le(stamp) + [169, 97])

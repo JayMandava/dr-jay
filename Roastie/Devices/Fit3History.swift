@@ -42,17 +42,35 @@ struct Fit3History: Codable, Equatable {
     }
 
     func sleepHours(at date: Date, calendar: Calendar = .current) -> Double? {
-        guard let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date),
-              let previousNoon = calendar.date(byAdding: .day, value: -1, to: noon) else { return nil }
+        sleepHoursByWakeDay(asOf: date, calendar: calendar)[calendar.startOfDay(for: date)]
+    }
+
+    func sleepHoursByWakeDay(asOf now: Date, calendar: Calendar = .current) -> [Date: Double] {
+        // The band can report episodes up to 36 hours long. Near the start
+        // of the cache, earlier parts of a day's total may have expired.
+        let earliestCompleteDay = now.addingTimeInterval(-Self.retentionInterval + 36 * 3600)
         let episodes = records.compactMap { record -> DateInterval? in
-            guard case .sleep(let interval) = record else { return nil }
+            guard case .sleep(let interval) = record, interval.end <= now,
+                  calendar.startOfDay(for: interval.end) >= earliestCompleteDay else { return nil }
             return interval
         }
         let stages = records.compactMap { record -> (interval: DateInterval, asleep: Bool)? in
             guard case .sleepStage(let interval, let asleep) = record else { return nil }
             return (interval, asleep)
         }
-        let intervals = episodes.flatMap { episode -> [DateInterval] in
+        let episodesByDay = Dictionary(grouping: episodes) { calendar.startOfDay(for: $0.end) }
+        return episodesByDay.compactMapValues { episodes in
+            let intervals = asleepIntervals(in: episodes, stages: stages)
+            guard let start = intervals.map(\.start).min(), let end = intervals.map(\.end).max(),
+                  let hours = Fit3HealthRules.sleepHours(intervals, within: DateInterval(start: start, end: end)),
+                  hours <= 24 else { return nil }
+            return hours
+        }
+    }
+
+    private func asleepIntervals(in episodes: [DateInterval],
+                                 stages: [(interval: DateInterval, asleep: Bool)]) -> [DateInterval] {
+        episodes.flatMap { episode -> [DateInterval] in
             var edge = episode.start
             var asleep: [DateInterval] = []
             for stage in stages where stage.interval.start < episode.end && stage.interval.end > episode.start {
@@ -64,7 +82,6 @@ struct Fit3History: Codable, Equatable {
             }
             return edge == episode.end ? asleep : [episode]
         }
-        return Fit3HealthRules.sleepHours(intervals, within: DateInterval(start: previousNoon, end: min(noon, date)))
     }
 
     func heartRate(on date: Date, calendar: Calendar = .current) -> Int? {

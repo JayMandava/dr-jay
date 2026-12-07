@@ -35,6 +35,7 @@ struct TodayView: View {
     @State private var commentaryModels = BrainDumpModelManager.shared
     @State private var fit3Monitor = Fit3BluetoothMonitor()
     @AppStorage(AppConfig.DefaultsKey.wearableEnabled, store: AppConfig.sharedDefaults) private var wearableEnabled = false
+    @AppStorage(AppConfig.DefaultsKey.wearableSleepImport, store: AppConfig.sharedDefaults) private var syncBandSleep = false
     @AppStorage(AppConfig.DefaultsKey.wearableBand, store: AppConfig.sharedDefaults) private var rememberedBand = ""
     @AppStorage(AppConfig.DefaultsKey.dailyStepSource, store: AppConfig.sharedDefaults) private var stepSource = DailyStepSource.appleHealth
     @AppStorage(AdvancedPreferences.checklistEnabled, store: AppConfig.sharedDefaults) private var checklistEnabled = false
@@ -364,6 +365,14 @@ struct TodayView: View {
                 if wearableEnabled { fit3Monitor.syncHistory() }
                 await DayCoordinator.shared.refreshToday()
                 await refreshSteps()
+            }
+            .task(id: wearableEnabled && syncBandSleep && scenePhase == .active) {
+                guard wearableEnabled, syncBandSleep, scenePhase == .active else { return }
+                while !Task.isCancelled {
+                    fit3Monitor.refreshHistoryIfNeeded()
+                    do { try await Task.sleep(for: .seconds(Fit3BluetoothMonitor.historyRefreshInterval)) }
+                    catch { return }
+                }
             }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }

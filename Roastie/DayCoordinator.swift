@@ -199,8 +199,7 @@ final class DayCoordinator {
     @discardableResult
     private func updateWearableSleep(in log: DailyLog, at now: Date) -> Bool {
         guard log.dayKey == now.dayKey,
-              log.sleepSource != "manual", log.sleepSource != "self-report",
-              log.sleepSource != "healthkit" || (log.sleepCorrections ?? 0) == 0,
+              canImportWearableSleep(into: log),
               let rawID = AppConfig.sharedDefaults.string(forKey: AppConfig.DefaultsKey.wearableBand),
               let bandID = UUID(uuidString: rawID) else { return false }
         do {
@@ -220,6 +219,11 @@ final class DayCoordinator {
             AppLogger.report(error, operation: "Read Fit3 sleep history", logger: AppLogger.persistence)
             return false
         }
+    }
+
+    private func canImportWearableSleep(into log: DailyLog) -> Bool {
+        log.sleepSource != "manual" && log.sleepSource != "self-report"
+            && (log.sleepSource != "healthkit" || (log.sleepCorrections ?? 0) == 0)
     }
 
     // MARK: - Logging
@@ -815,23 +819,35 @@ final class DayCoordinator {
         }
     }
 
-    func archiveWearableReadings(_ records: [Fit3HealthRecords.Record], now: Date = .now) throws {
+    func archiveWearableReadings(_ records: [Fit3HealthRecords.Record], pastSleep: [Date: Double] = [:],
+                                 now: Date = .now) throws {
         let summaries = Fit3History.dailySummaries(
             records, includeWater: AppConfig.sharedDefaults.bool(forKey: AppConfig.DefaultsKey.wearableWaterImport), now: now
         )
-        guard !summaries.isEmpty else { return }
+        let pastSleep = pastSleep.filter { $0.key < now.startOfDay }
+        let dates = Set(summaries.keys).union(pastSleep.keys)
+        guard !dates.isEmpty else { return }
         let settings = SharedStore.loadSettings()
         var changed = false
         do {
-            for (date, summary) in summaries {
+            for date in dates {
                 let key = date.dayKey
                 let existing = try context.fetch(FetchDescriptor<DailyLog>(predicate: #Predicate { $0.dayKey == key })).first
-                let merged = existing?.wearableSummary?.merging(summary) ?? summary
-                guard existing?.wearableSummary != merged else { continue }
                 let log = existing ?? DailyLog(dayKey: key, date: date, waterGoalBottles: settings.waterGoalBottles)
+                if let summary = summaries[date] {
+                    let merged = log.wearableSummary?.merging(summary) ?? summary
+                    if log.wearableSummary != merged {
+                        log.wearableSummary = merged
+                        changed = true
+                    }
+                }
+                if let hours = pastSleep[date], canImportWearableSleep(into: log),
+                   log.sleepHours != hours || log.sleepSource != "wearable" {
+                    log.sleepHours = hours
+                    log.sleepSource = "wearable"
+                    changed = true
+                }
                 if existing == nil { context.insert(log) }
-                log.wearableSummary = merged
-                changed = true
             }
             guard changed else { return }
             try context.save()

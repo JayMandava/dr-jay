@@ -242,18 +242,20 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
                 let previousSteps = history.steps(on: now)
                 var updated = history
                 let hasRecentReadings = updated.merge(records, now: now)
+                let syncsSleep = AppConfig.importsWearableSleep && records.contains { record in
+                    switch record {
+                    case .sleep, .sleepStage: true
+                    default: false
+                    }
+                }
+                let sleep = syncsSleep ? updated.sleepHoursByWakeDay(asOf: now) : [:]
                 try updated.save(for: bandID)
-                try DayCoordinator.shared.archiveWearableReadings(records, now: now)
+                try DayCoordinator.shared.archiveWearableReadings(records, pastSleep: sleep, now: now)
                 history = updated
                 if DailyStepSource.selected == .wearable, updated.steps(on: now) != previousSteps {
                     Task { await DayCoordinator.shared.refreshDailySummary() }
                 }
-                if AppConfig.importsWearableSleep, records.contains(where: {
-                    switch $0 {
-                    case .sleep, .sleepStage: true
-                    default: false
-                    }
-                }) {
+                if syncsSleep {
                     Task { await DayCoordinator.shared.refreshWearableSleep() }
                 }
                 if records.contains(where: {

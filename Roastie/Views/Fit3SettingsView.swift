@@ -42,7 +42,7 @@ struct Fit3SettingsView: View {
                 Toggle("Sync sleep from band", isOn: $importSleep)
                     .disabled(!enabled)
             } footer: {
-                Text("Use last night’s Galaxy Fit3 sleep for today’s log and score. Entries you log or edit yourself take priority.")
+                Text("Galaxy Fit3 sleep, including naps recorded by the band, counts on the day you wake. Entries you log or edit yourself take priority.")
             }
             Section {
                 Toggle("Import band workouts", isOn: $importWorkouts)
