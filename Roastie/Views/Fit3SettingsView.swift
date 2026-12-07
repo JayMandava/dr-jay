@@ -36,7 +36,7 @@ struct Fit3SettingsView: View {
                 Toggle("Sync water from band", isOn: $importWater)
                     .disabled(!enabled)
             } footer: {
-                Text("Water you log on your Galaxy Fit3 is added to today’s water log. Two glasses count as one bottle.")
+                Text("Water you log on your Galaxy Fit3 counts on the day you record it. Two glasses count as one bottle.")
             }
             Section {
                 Toggle("Sync sleep from band", isOn: $importSleep)
@@ -60,10 +60,7 @@ struct Fit3SettingsView: View {
             if source == .appleHealth { onSelectAppleHealth() }
         }
         .onChange(of: importWater) { _, enabled in
-            if enabled {
-                monitor.importWater()
-                monitor.syncHistory()
-            }
+            if enabled { monitor.syncHistory() }
         }
         .onChange(of: importWorkouts) { _, enabled in
             if enabled { monitor.syncHistory() }

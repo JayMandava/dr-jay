@@ -3,8 +3,6 @@ import SwiftUI
 struct Fit3VitalsCard: View {
     let monitor: Fit3BluetoothMonitor
     let enabled: Bool
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var isVisible = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -27,15 +25,7 @@ struct Fit3VitalsCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .clinicalCard()
-        .onScrollVisibilityChange(threshold: 0.25) { isVisible = $0 }
-        .task(id: enabled && isVisible && scenePhase == .active) {
-            guard enabled, isVisible, scenePhase == .active else { return }
-            while !Task.isCancelled {
-                monitor.refreshHistoryIfNeeded()
-                do { try await Task.sleep(for: .seconds(Fit3BluetoothMonitor.historyRefreshInterval)) }
-                catch { return }
-            }
-        }
+
     }
 
     private func readings(heartRate: Int?, oxygen: Int?) -> some View {

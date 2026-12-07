@@ -259,12 +259,6 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
                     Task { await DayCoordinator.shared.refreshWearableSleep() }
                 }
                 if records.contains(where: {
-                    if case .water = $0 { return true }
-                    return false
-                }) {
-                    importWater()
-                }
-                if records.contains(where: {
                     if case .workout = $0 { return true }
                     return false
                 }) {
@@ -340,7 +334,7 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
 
     func syncHistory() {
         requestHistory()
-        importWorkouts()
+        applyCachedHistory()
     }
 
     func refreshHistoryIfNeeded() {
@@ -362,14 +356,15 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
         Task { await DayCoordinator.shared.importWearableWorkouts(workouts) }
     }
 
-    func importWater() {
-        guard AppConfig.sharedDefaults.bool(forKey: AppConfig.DefaultsKey.wearableWaterImport) else { return }
+    private func applyCachedHistory() {
         let now = Date.now
-        let servings = history.waterServings(on: now)
-        guard servings >= 2 else { return }
-        Task {
-            await DayCoordinator.shared.importWearableWater(servings: servings, dayKey: now.dayKey)
+        let sleep = AppConfig.importsWearableSleep ? history.sleepHoursByWakeDay(asOf: now) : [:]
+        do {
+            try DayCoordinator.shared.archiveWearableReadings(history.records, pastSleep: sleep, now: now)
+        } catch {
+            AppLogger.report(error, operation: "Archive cached Fit3 history", logger: AppLogger.persistence)
         }
+        importWorkouts()
     }
 
     func eraseHistory() throws {
@@ -387,9 +382,7 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
         guard let band else { return }
         do {
             history = try Fit3History.load(for: band)
-            importWater()
-            importWorkouts()
-            try DayCoordinator.shared.archiveWearableReadings(history.records)
+            applyCachedHistory()
         } catch {
             AppLogger.report(error, operation: "Load Fit3 history", logger: AppLogger.persistence)
         }

@@ -213,6 +213,51 @@ final class Fit3HealthRecordsTests: XCTestCase {
         XCTAssertEqual(manual.sleepSource, "manual")
     }
 
+    @MainActor
+    func testLateWearableBatchArchivesAllReadingsAndCreditsWaterOnce() throws {
+        let defaults = AppConfig.sharedDefaults
+        let key = AppConfig.DefaultsKey.wearableWaterImport
+        let previous = defaults.object(forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+        defaults.set(false, forKey: key)
+
+        let container = try ModelContainer(for: DailyLog.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = ModelContext(container)
+        let coordinator = DayCoordinator(context: context)
+        let now = Date.now
+        let yesterday = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -1, to: now.startOfDay))
+        let late = yesterday.addingTimeInterval(21 * 3600)
+        let log = DailyLog(dayKey: yesterday.dayKey, date: yesterday, waterGoalBottles: 4)
+        log.waterBottlesLogged = 3
+        context.insert(log)
+        try context.save()
+
+        let first: [Fit3HealthRecords.Record] = [
+            .steps(start: late, count: 120),
+            .heartRate(time: late, bpm: 68),
+            .bloodOxygen(time: late, percent: 98),
+            .stress(time: late, score: 25),
+            .water(time: late, id: Data([1]), servings: 1)
+        ]
+        try coordinator.archiveWearableReadings(first, now: now)
+        XCTAssertNil(log.wearableSummary?.waterGlasses)
+        defaults.set(true, forKey: key)
+        try coordinator.archiveWearableReadings(first, now: now)
+        XCTAssertEqual(log.waterBottlesLogged, 3)
+
+        let second: [Fit3HealthRecords.Record] = [.water(time: late.addingTimeInterval(600), id: Data([2]), servings: 1)]
+        try coordinator.archiveWearableReadings(second, now: now)
+        try coordinator.archiveWearableReadings(first + second, now: now)
+        XCTAssertEqual(log.waterBottlesLogged, 4)
+        XCTAssertEqual(log.wearableWaterBottlesCredited, 1)
+        XCTAssertEqual(log.wearableSummary?.waterGlasses, 2)
+        XCTAssertEqual(log.wearableSummary?.steps, 120)
+        XCTAssertEqual(log.wearableSummary?.heartRateReadings.values.first?.value, 68)
+        XCTAssertEqual(log.wearableSummary?.bloodOxygenReadings.values.first?.value, 98)
+        XCTAssertEqual(log.wearableSummary?.stressReadings.values.first?.value, 25)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<DailyLog>()), 1)
+    }
+
     func testRejectsUnknownFieldsTruncationDuplicateFieldsAndFutureDates() {
         let now = date(stamp)
         let payload = packet(112, fields: [2] + le(stamp) + [169, 97])

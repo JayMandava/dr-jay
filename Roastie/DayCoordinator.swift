@@ -315,30 +315,16 @@ final class DayCoordinator {
         return true
     }
 
-    func importWearableWater(servings: Int, dayKey: String) async {
-        guard dayKey == Date().dayKey,
-              AppConfig.sharedDefaults.bool(forKey: AppConfig.DefaultsKey.wearableWaterImport) else { return }
-        let bottles = servings / 2
-        guard bottles > 0 else { return }
-        let log = todayLog()
-        let previousCredit = log.wearableWaterBottlesCredited
-        let previousCount = log.waterBottlesLogged
-        let previousTimestamps = log.waterTimestamps
-        let additional = bottles - max(0, previousCredit ?? 0)
-        guard additional > 0, previousCount <= Int.max - additional else { return }
+    private func creditWearableWater(_ glasses: Int, to log: DailyLog, now: Date) -> Bool {
+        let bottles = glasses / 2
+        let additional = bottles - max(0, log.wearableWaterBottlesCredited ?? 0)
+        guard additional > 0, log.waterBottlesLogged <= Int.max - additional else { return false }
         log.wearableWaterBottlesCredited = bottles
         log.waterBottlesLogged += additional
-        log.waterTimestamps.append(contentsOf: repeatElement(Date.now, count: additional))
-        guard saveContext(operation: "Import wearable water") else {
-            log.wearableWaterBottlesCredited = previousCredit
-            log.waterBottlesLogged = previousCount
-            log.waterTimestamps = previousTimestamps
-            return
+        if log.dayKey == now.dayKey {
+            log.waterTimestamps.append(contentsOf: repeatElement(now, count: additional))
         }
-        persistBackup()
-        await refreshMetricCheckIns(log: log)
-        await pushSnapshot(log: log, settings: SharedStore.loadSettings())
-        await syncLiveActivity(log: log)
+        return true
     }
 
     /// Free-form manual sleep entry — logged any time, same as water, not
@@ -829,6 +815,7 @@ final class DayCoordinator {
         guard !dates.isEmpty else { return }
         let settings = SharedStore.loadSettings()
         var changed = false
+        var todayWithNewWater: DailyLog?
         do {
             for date in dates {
                 let key = date.dayKey
@@ -839,6 +826,11 @@ final class DayCoordinator {
                     if log.wearableSummary != merged {
                         log.wearableSummary = merged
                         changed = true
+                    }
+                    if summary.waterEntries != nil, let glasses = merged.waterGlasses,
+                       creditWearableWater(glasses, to: log, now: now) {
+                        changed = true
+                        if key == now.dayKey { todayWithNewWater = log }
                     }
                 }
                 if let hours = pastSleep[date], canImportWearableSleep(into: log),
@@ -859,6 +851,13 @@ final class DayCoordinator {
         if surroundingsBackupEnabled {
             persistBackup()
             scheduleWearablePatternReview()
+            if let log = todayWithNewWater {
+                Task {
+                    await refreshMetricCheckIns(log: log)
+                    await pushSnapshot(log: log, settings: SharedStore.loadSettings())
+                    await syncLiveActivity(log: log)
+                }
+            }
         }
     }
 
