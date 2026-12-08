@@ -55,9 +55,7 @@ struct ImprovementChecklistCard: View {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(checked ? .isSelected : [])
                 }
-                Text(window.bonusEarned ? "+1 bonus point earned" : "Complete any item for +1 bonus point.")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(DrJayTheme.primary)
+                ChecklistBonusFooter(earned: window.bonusEarned)
                 if isGenerating { ProgressView("Refreshing…").font(.caption) }
             } else {
                 if isGenerating { ProgressView("Preparing your checklist…").font(.caption) }
@@ -87,6 +85,20 @@ struct ImprovementChecklistCard: View {
                 catch { return }
             }
         }
+    }
+}
+
+struct ChecklistBonusFooter: View {
+    let earned: Bool
+
+    var message: String {
+        earned ? "+1 bonus point earned" : "Complete any item for +1 bonus point."
+    }
+
+    var body: some View {
+        Text(message)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(DrJayTheme.primary)
     }
 }
 

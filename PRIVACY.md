@@ -34,7 +34,7 @@ Location is off by default. Food Ideas uses logged meals and wellness history on
 
 The app does not track background location. Coordinates and weather are kept only in memory; the app uses an ephemeral network session without a disk cache. Weather expires after 30 minutes. Turning the feature off cancels pending requests and clears its in-memory weather, but cannot undo requests already sent. iOS location permission remains under your control in Settings. The weather provider handles received requests under its own policy.
 
-Food Ideas are general wellness suggestions. They do not alter goals, core scores, verdicts, or streaks. With Location on, reaching your water goal after opening Food Ideas can earn a separate +1. Each food idea you tap as followed earns a further +1, up to three a day, for a daily maximum of +4. Only the water bonus time and the text of the food ideas you tapped as followed (up to three) are saved in that day's local record and JSON backups, not the location or weather. Turning Location off keeps Food Ideas and previously earned bonuses available. Reset App Data removes them with the rest of your logs.
+Food Ideas are general wellness suggestions. They do not alter goals, core scores, verdicts, or streaks. With Location on, reaching your water goal after opening Food Ideas can earn a separate +1. Checking off any food idea earns one Food Ideas bonus point per day. Food Ideas saves the latest set on the device so you can reopen it. This set is excluded from backups. The water bonus time and ideas you mark as followed are also saved in the daily log and JSON backups. Turning Location off keeps Food Ideas and previously earned bonuses available. Reset App Data removes them with the rest of your logs.
 
 ## Brain Dump
 

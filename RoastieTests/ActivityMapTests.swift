@@ -58,19 +58,47 @@ final class ActivityMapTests: XCTestCase {
         XCTAssertTrue(localized.contains("Optional local examples"))
     }
 
-    func testFoodIdeasRequireThreeDistinctCompleteIdeas() throws {
+    @MainActor
+    func testChecklistBonusFooterUsesTheSameWordingBeforeAndAfterCompletion() {
+        XCTAssertEqual(ChecklistBonusFooter(earned: false).message, "Complete any item for +1 bonus point.")
+        XCTAssertEqual(ChecklistBonusFooter(earned: true).message, "+1 bonus point earned")
+    }
+
+    func testFoodIdeasKeepDistinctCompleteIdeas() throws {
         let response = #"""
         ```json
         {"ideas":[{"meal":"Dal and rice","reason":"Fits your usual lunch."},
                   {"meal":" dal and rice ","reason":"Same meal."},
+                  {"meal":"Missing a reason"},
                   {"meal":"Curd and fruit","reason":"Fits your snack routine."},
                   {"meal":"Spinach roti","reason":"Adds variety to a familiar meal."}]}
         ```
         """#
         let ideas = try FoodIdea.decode(response)
-        XCTAssertEqual(try FoodIdea.validated(ideas).map(\.meal), ["Dal and rice", "Curd and fruit", "Spinach roti"])
-        XCTAssertThrowsError(try FoodIdea.validated(Array(ideas.prefix(3))))
-        XCTAssertThrowsError(try FoodIdea.validated(ideas, excluding: ["dal and rice"]))
+        XCTAssertEqual(FoodIdea.distinctIdeas(ideas).map(\.meal), ["Dal and rice", "Curd and fruit", "Spinach roti"])
+        XCTAssertEqual(FoodIdea.distinctIdeas(ideas, excluding: ["dal and rice"]).map(\.meal), ["Curd and fruit", "Spinach roti"])
+    }
+
+    @MainActor
+    func testFoodIdeasRetryMalformedOutputAndReturnPartialResultsImmediately() async throws {
+        let context = FoodIdea.Context(prompt: "Goal focus: Food Focus.", loggedMeals: ["dal and rice"])
+        let good = FoodIdea(meal: "Curd and fruit", reason: "Swap in a different afternoon snack.")
+        var attempts = 0
+        let recovered = try await FoodIdea.generate(context: context) { _ in
+            attempts += 1
+            if attempts == 1 { return try FoodIdea.decode("Malformed reply") }
+            return [good]
+        }
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(recovered.map(\.meal), [good.meal])
+
+        attempts = 0
+        let partial = try await FoodIdea.generate(context: context) { _ in
+            attempts += 1
+            return [good]
+        }
+        XCTAssertEqual(attempts, 1)
+        XCTAssertEqual(partial.map(\.meal), [good.meal])
     }
 
     func testActivityMapMakesIdentifiersReadableInSavedAndGeneratedProse() throws {

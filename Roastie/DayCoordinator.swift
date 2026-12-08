@@ -72,7 +72,7 @@ final class DayCoordinator {
         }
     }
 
-    /// Food bonus: +1 for each distinct idea followed today, up to `foodSlotCount`.
+    /// Track up to three ideas followed today. The first earns the Food Ideas bonus.
     @discardableResult
     public func claimSurroundingsFoodPick(idea: String) async -> Bool {
         let idea = idea.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -748,6 +748,7 @@ final class DayCoordinator {
     /// Activity. Used by the "Reset App Data" action in Settings.
     func resetAllData() async {
         ActivityMapSession.shared.clear()
+        FoodIdeasSession.shared.clear()
         ImprovementChecklist.shared.clear()
         AdvancedPreferences.reset()
         wearablePatternReview?.cancel()

@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UIKit
 
 struct TodayView: View {
     @Binding var settings: AppSettings
@@ -9,7 +10,13 @@ struct TodayView: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Query(sort: \DailyLog.date, order: .reverse) private var logs: [DailyLog]
     @State private var surroundingsWeather = SurroundingsWeatherService()
-    @State private var foodIdeasResult: FoodIdeasResult?
+    @State private var foodIdeas = FoodIdeasSession.shared
+    @State private var foodIdeasToast: FoodIdeasToast?
+
+    private struct FoodIdeasToast: Identifiable {
+        let id = UUID()
+        let message: String
+    }
     /// Bottles still to log when weather was last checked; in memory only.
     @State private var waterRemainingAtCheck: Int?
     @State private var showSettings = false
@@ -225,6 +232,28 @@ struct TodayView: View {
             }
             .scrollPosition(id: $scrollDestination, anchor: .top)
             .background(DrJayTheme.canvas.ignoresSafeArea())
+            .overlay(alignment: .bottom) {
+                if let foodIdeasToast {
+                    Text(foodIdeasToast.message)
+                        .font(.subheadline.weight(.medium))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                        .padding(.horizontal)
+                        .padding(.bottom, 12)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .task(id: foodIdeasToast?.id) {
+                guard foodIdeasToast != nil else { return }
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                foodIdeasToast = nil
+            }
+            .onChange(of: foodIdeas.status) { _, status in
+                if let status { showFoodIdeasToast(status) }
+            }
             .navigationTitle("Dr Jay")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -254,11 +283,21 @@ struct TodayView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Haptics.tap()
-                        showFoodIdeas = true
+                        openFoodIdeas()
                     } label: {
                         todayToolbarIcon("fork.knife")
+                            .overlay(alignment: .topTrailing) {
+                                if hasUnreadFoodIdeas {
+                                    Circle()
+                                        .fill(DrJayTheme.primary)
+                                        .frame(width: 7, height: 7)
+                                        .offset(x: 5, y: -4)
+                                        .accessibilityHidden(true)
+                                }
+                            }
                     }
                     .accessibilityLabel("Food Ideas")
+                    .accessibilityValue(hasUnreadFoodIdeas ? "New suggestions" : "")
                 }
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
@@ -278,14 +317,13 @@ struct TodayView: View {
                 )
             }
             .sheet(isPresented: $showFoodIdeas) {
-                SurroundingsFoodIdeasSheet(
-                    weather: surroundingsWeather,
-                    logs: logs,
-                    settings: settings,
-                    result: $foodIdeasResult,
-                    foodPicks: today?.surroundingsFoodIdeas ?? [],
-                    onPickFood: { await DayCoordinator.shared.claimSurroundingsFoodPick(idea: $0) }
-                )
+                if let ideas = foodIdeas.ideas(forLocation: settings.surroundingsAwarenessEnabled) {
+                    SurroundingsFoodIdeasSheet(
+                        ideas: ideas,
+                        foodPicks: today?.surroundingsFoodIdeas ?? [],
+                        onPickFood: { await DayCoordinator.shared.claimSurroundingsFoodPick(idea: $0) }
+                    )
+                }
             }
             .sheet(isPresented: $showSleepSheet) {
                 LogSleepSheet(
@@ -344,7 +382,7 @@ struct TodayView: View {
             }
             .onChange(of: settings.surroundingsAwarenessEnabled, initial: true) { _, enabled in
                 surroundingsWeather.setEnabled(enabled)
-                foodIdeasResult = nil
+                foodIdeas.setLocationEnabled(enabled)
             }
             .modifier(SurroundingsWaterWatcher(
                 snapshot: surroundingsWeather.snapshot,
@@ -549,11 +587,39 @@ struct TodayView: View {
         defaults.removeObject(forKey: AppConfig.DefaultsKey.pendingEveningReminder)
         switch reminder {
         case .surroundings:
-            showFoodIdeas = true
+            showReadyFoodIdeas()
         case .checklist:
             guard checklistEnabled else { return }
             withAnimation { scrollDestination = reminder.rawValue }
         }
+    }
+
+    private var hasUnreadFoodIdeas: Bool {
+        foodIdeas.hasUnread && foodIdeas.ideas(forLocation: settings.surroundingsAwarenessEnabled) != nil
+    }
+
+    private func openFoodIdeas() {
+        guard !showReadyFoodIdeas() else { return }
+        foodIdeas.start(logs: logs, settings: settings, weather: surroundingsWeather)
+        if foodIdeas.isGenerating {
+            showFoodIdeasToast("Finding ideas for your next meal…")
+        } else if let status = foodIdeas.status {
+            showFoodIdeasToast(status)
+        }
+    }
+
+    private func showFoodIdeasToast(_ message: String) {
+        foodIdeasToast = FoodIdeasToast(message: message)
+        UIAccessibility.post(notification: .announcement, argument: message)
+    }
+
+    @discardableResult
+    private func showReadyFoodIdeas() -> Bool {
+        guard foodIdeas.ideas(forLocation: settings.surroundingsAwarenessEnabled) != nil else { return false }
+        foodIdeasToast = nil
+        foodIdeas.markRead()
+        showFoodIdeas = true
+        return true
     }
 
     private func todayToolbarIcon(_ systemImage: String) -> some View {
