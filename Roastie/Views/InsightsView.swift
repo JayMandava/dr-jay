@@ -50,6 +50,7 @@ struct InsightsView: View {
                     metricCard(metric)
                 }
 
+                ActionFollowThroughCard()
                 AdvancedPatternCard(logs: logs, settings: SharedStore.loadSettings())
 
                 exposureCard

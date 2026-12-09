@@ -33,24 +33,53 @@ enum AdvancedPreferences {
 
 enum AdvancedModel {
     static func rank(_ ids: [String], context: String, provider: BrainDumpModelProvider,
-                     selectionRule: String = "Rank the supplied IDs by relevance.", thinking: Bool? = nil) async throws -> [String] {
-        let instructions = "\(selectionRule) Use the recorded evidence and supplied IDs. Return only a JSON array of ID strings, without prose."
+                     selectionRule: String = "Rank the supplied IDs by relevance.", thinking: Bool? = nil,
+                     maxOutputTokens: Int = 384) async throws -> [String] {
+        let contract = GenerationContract.ranking(rule: selectionRule, maximumResponseTokens: maxOutputTokens)
         let prompt = "Available IDs: \(ids.joined(separator: ", ")).\n\(context)"
-        let reply: String
         if provider == .apple {
             #if canImport(FoundationModels)
             guard SystemLanguageModel.default.isAvailable else { return [] }
-            let response = try await LanguageModelSession(instructions: instructions).respond(to: prompt, generating: Ranking.self)
-            return response.content.ids
+            let response = try await LanguageModelSession(instructions: contract.instructions).respond(
+                to: prompt, generating: Ranking.self,
+                options: GenerationOptions(maximumResponseTokens: contract.maximumResponseTokens)
+            )
+            return validatedRanking(response.content.ids, allowed: ids)
             #else
             return []
             #endif
-        } else {
-            reply = try await GemmaBrainDumpService.shared.interpretActivityMap(prompt, instructions: instructions,
-                                                                                provider: provider, thinking: thinking)
         }
-        guard let first = reply.firstIndex(of: "["), let last = reply.lastIndex(of: "]"), first < last else { return [] }
-        return (try? JSONDecoder().decode([String].self, from: Data(reply[first...last].utf8))) ?? []
+        let reply = try await GemmaBrainDumpService.shared.interpretActivityMap(
+            prompt, instructions: contract.textModelInstructions, provider: provider,
+            thinking: thinking, maxOutputTokens: contract.maximumResponseTokens
+        )
+        return decodeRanking(reply, allowed: ids)
+    }
+
+    static func decodeRanking(_ reply: String, allowed: [String]) -> [String] {
+        if let array = ModelJSON.firstArray(in: reply),
+           let decoded = try? JSONDecoder().decode([String].self, from: array) {
+            return validatedRanking(decoded, allowed: allowed)
+        }
+        // Checklist aliases may arrive as a plain list or Markdown ranking.
+        func isAlias(_ id: String) -> Bool {
+            id.first == "A" && !id.dropFirst().isEmpty && id.dropFirst().allSatisfy(\.isNumber)
+        }
+        guard allowed.allSatisfy(isAlias) else { return [] }
+        let tokens = reply.split { $0.isWhitespace || $0 == "," }.map(String.init)
+        if tokens.allSatisfy(isAlias) { return validatedRanking(tokens, allowed: allowed) }
+
+        let lines = reply.split(whereSeparator: \.isNewline)
+        let ranked = lines.compactMap { line -> String? in
+            guard let entry = line.firstMatch(of: /^\s*[0-9]+[.)]\s+\*{0,2}(A[0-9]+)\b/) else { return nil }
+            return String(entry.1)
+        }
+        return validatedRanking(ranked, allowed: allowed)
+    }
+
+    private static func validatedRanking(_ ranking: [String], allowed: [String]) -> [String] {
+        var remaining = Set(allowed)
+        return ranking.filter { remaining.remove($0) != nil }
     }
 
     #if canImport(FoundationModels)
@@ -69,6 +98,12 @@ final class ImprovementChecklist {
         let goal: ActivityMapGoal
         let action: String
         var evidence: String? = nil
+        var strategy: String? = nil
+        var doneWhen: String? = nil
+
+        func feedback(in window: String) -> ActionFeedback.Item {
+            .init(surface: .checklist, window: window, action: action, goal: goal.rawValue, strategy: strategy)
+        }
     }
 
     struct Window: Codable, Sendable {
@@ -77,9 +112,11 @@ final class ImprovementChecklist {
         var source: String = "Local analysis"
         var retainedBonus: Bool? = nil
         var personalized: Bool? = nil
+        var contractVersion: Int? = nil
 
         var isGenerated: Bool { personalized == true }
         var bonusEarned: Bool { retainedBonus == true || !checked.isEmpty }
+        var checkedItems: [Item] { items.filter { checked.contains($0.id) } }
     }
 
     struct RefreshUsage: Codable, Sendable {
@@ -128,7 +165,8 @@ final class ImprovementChecklist {
     func ensure(logs: [DailyLog], settings: AppSettings, now: Date, refresh: Bool = false) async {
         let start = Self.start(for: now)
         let key = start.dayKey
-        guard (refresh || windows[key]?.isGenerated != true), generating.insert(key).inserted else { return }
+        guard (refresh || windows[key]?.contractVersion != ChecklistPlan.version),
+              generating.insert(key).inserted else { return }
         defer { generating.remove(key) }
         failures.removeValue(forKey: key)
         let generation = revision
@@ -141,75 +179,44 @@ final class ImprovementChecklist {
         }
         let analysis = await ActivityMapSession.analysis(logs: logs, settings: settings, now: now)
         guard !Task.isCancelled, revision == generation else { return }
-        let weights = settings.dailyScoreProfile.weights
-        let priority: ActivityMapGoal? = switch settings.dailyScoreProfile {
-        case .balanced: nil
-        case .foodFocus: .food
-        case .sleepFocus: .sleep
-        case .movementFocus: .exercise
+        let priorWindow = windows[key]
+        let learning = ActionLearningStore.shared.profile(now: now)
+        let plan = ChecklistPlan.make(
+            days: analysis.days, foodEntries: logs.flatMap { $0.foodEntries ?? [] },
+            settings: settings, now: now, learning: learning,
+            previous: refresh ? priorWindow?.items ?? [] : [], checked: priorWindow?.checkedItems ?? [],
+            associations: analysis.associations, changes: analysis.changes
+        )
+        guard !plan.goals.isEmpty else {
+            failures[key] = "No new actions fit this checklist window yet."
+            return
         }
-        let recent = analysis.days.filter { $0.date < now.startOfDay }.sorted { $0.date > $1.date }
-        let observations = ActivityMapGoal.allCases.map { goal in
-            let observed = recent.compactMap { $0.goals[goal] }
-            let lastWeek = recent.prefix(7).compactMap { $0.goals[goal] }
-            let shortfall = observed.isEmpty ? 0.4 : observed.map { 1 - $0 }.reduce(0, +) / Double(observed.count)
-            let recentGap = lastWeek.isEmpty ? shortfall : lastWeek.map { 1 - $0 }.reduce(0, +) / Double(lastWeek.count)
-            let weight = switch goal {
-            case .sleep: weights.sleep
-            case .water: weights.water
-            case .food: weights.food
-            case .steps, .exercise: weights.movement / 2
-            }
-            return (goal, (shortfall + recentGap) * weight, observed.count)
-        }
-        let paired = Set(analysis.associations.map(\.goal))
-        let sortedGoals = observations.sorted {
-            let left = $0.1 + (paired.contains($0.0) ? 0.02 : 0)
-            let right = $1.1 + (paired.contains($1.0) ? 0.02 : 0)
-            return left == right ? $0.0.rawValue < $1.0.rawValue : left > right
-        }.map(\.0)
-        let goals: [ActivityMapGoal]
-        if let priority {
-            let focus: [ActivityMapGoal] = priority == .exercise ? [.steps, .exercise, .steps] : [priority, priority, priority]
-            let remainder = sortedGoals.filter { !focus.contains($0) }
-            goals = focus + remainder.prefix(2)
-        } else {
-            goals = sortedGoals
-        }
-        let current = analysis.days.first { $0.date == now.startOfDay }?.goals ?? [:]
-        let fullCatalog = Self.candidates(today: current, recent: Array(recent.prefix(7)), settings: settings)
-        let previousIDs = Set(windows[key].flatMap { $0.isGenerated ? $0.items.map(\.id) : nil } ?? [])
-        let catalog = ActivityMapGoal.allCases.flatMap { goal -> [Item] in
-            guard goals.contains(goal) else { return [] }
-            let options = fullCatalog.filter { $0.goal == goal }
-            let unused = options.filter { !previousIDs.contains($0.id) }
-            let slots = goals.filter { $0 == goal }.count
-            if unused.count >= slots { return unused }
-            if !unused.isEmpty, options.count > slots,
-               let replaced = options.first(where: { previousIDs.contains($0.id) }) {
-                return options.filter { $0.id != replaced.id }
-            }
-            return options
-        }
-        let history = observations.map { "\($0.0.rawValue): \($0.2) recorded days, weighted goal gap \($0.1.formatted())" }
-        let context = (["Profile: \(settings.dailyScoreProfile.label)"] + history
-                       + analysis.associations.prefix(2).map(\.description)
-                       + analysis.changes.prefix(1).map(\.description)).joined(separator: "\n")
         do {
-            let items = try await Self.choose(goals: goals, catalog: catalog, context: context, provider: provider)
+            let selection = try await Self.choose(goals: plan.goals, catalog: plan.catalog,
+                                                  context: plan.context, provider: provider)
             guard !Task.isCancelled, revision == generation,
                   AppConfig.sharedDefaults.bool(forKey: AdvancedPreferences.checklistEnabled),
                   Self.start(for: .now).dayKey == key else { return }
-            guard let items else {
-                failures[key] = "The selected model didn’t return a complete checklist. Try refreshing again."
+            guard let selection else {
+                failures[key] = "The selected model didn’t return usable checklist actions. Try refreshing again."
                 return
             }
+            // Read check-offs again in case the user completed something during generation.
             let prior = windows[key]
-            var saved = Window(items: items, source: provider.label, personalized: true)
+            let checked = prior?.checkedItems ?? []
+            let checkedIDs = Set(checked.map(\.id))
+            let newItems = selection.filter { !checkedIDs.contains($0.id) }
+            let items = Array((checked + newItems).prefix(ChecklistPlan.maximumItems))
+            var saved = Window(items: items, source: provider.label, personalized: true,
+                               contractVersion: ChecklistPlan.version)
             let unchanged = items.filter { candidate in
                 prior?.items.contains(where: { $0.id == candidate.id && $0.action == candidate.action }) == true
             }
-            saved.checked = prior?.checked.intersection(unchanged.map(\.id)) ?? []
+            let unchangedIDs = Set(unchanged.map(\.id))
+            let recovered = items.filter {
+                !unchangedIDs.contains($0.id) && ActionLearningStore.shared.isCompleted($0.feedback(in: key))
+            }
+            saved.checked = (prior?.checked.intersection(unchangedIDs) ?? []).union(recovered.map(\.id))
             saved.retainedBonus = prior?.bonusEarned == true && saved.checked.isEmpty
             if save(saved, for: key) {
                 if refresh {
@@ -225,8 +232,9 @@ final class ImprovementChecklist {
             }
         } catch {
             if !Task.isCancelled, revision == generation {
-                failures[key] = "Couldn’t run the selected model. Try again or choose another model in Settings."
-                AppLogger.report(error, operation: "Rank improvement actions", logger: AppLogger.health)
+                failures[key] = (error as? LocalModelRunError)?.errorDescription
+                    ?? "Couldn’t run the selected model. Try again or choose another model in Settings."
+                AppLogger.report(error, operation: "Rank improvement actions (v\(ChecklistPlan.version))", logger: AppLogger.health)
             }
         }
     }
@@ -234,20 +242,24 @@ final class ImprovementChecklist {
     static func choose(goals: [ActivityMapGoal], catalog: [Item], context: String,
                        provider: BrainDumpModelProvider) async throws -> [Item]? {
         let numbered = catalog.enumerated().map { index, item in ("A\(index + 1)", item) }
-        let groups = ActivityMapGoal.allCases.filter { goals.contains($0) }.map { goal in
-            let options = numbered.filter { $0.1.goal == goal }
-            let lines = options.map { "\($0.0): \($0.1.action)" }.joined(separator: "\n")
-            let evidence = options.first?.1.evidence ?? ""
-            return "\(goal.rawValue) — choose \(goals.filter { $0 == goal }.count). \(evidence)\n\(lines)"
+        let lines = numbered.map { alias, item in
+            ["\(alias) (\(item.goal.title)): \(item.action)", item.evidence.map { "Recorded: \($0)" }]
+                .compactMap { $0 }.joined(separator: " ")
         }
-        let prompt = ([context] + groups).joined(separator: "\n")
+        let prompt = ([context, "Proposed actions:"] + lines + ["Return the ranked IDs only."]).joined(separator: "\n")
         let ranking = try await AdvancedModel.rank(
             numbered.map(\.0), context: prompt, provider: provider,
-            selectionRule: "Choose exactly \(goals.count) distinct IDs. Take the requested number from each goal group.",
-            thinking: false
+            selectionRule: ChecklistPlan.rankingRule, thinking: false, maxOutputTokens: 160
         )
         let aliases = Dictionary(uniqueKeysWithValues: numbered.map { ($0.0, $0.1.id) })
-        return items(from: ranking.compactMap { aliases[$0] }, for: goals, catalog: catalog)
+        return completeSelection(ranking.compactMap { aliases[$0] }, for: goals, catalog: catalog)
+    }
+
+    static func completeSelection(_ selected: [String], for goals: [ActivityMapGoal], catalog: [Item]) -> [Item]? {
+        let permitted = Set(catalog.map(\.id))
+        let eligible = selected.filter(permitted.contains)
+        guard !eligible.isEmpty else { return nil }
+        return items(from: eligible + catalog.map(\.id), for: goals, catalog: catalog)
     }
 
     static func items(from ranking: [String], for goals: [ActivityMapGoal], catalog: [Item]) -> [Item]? {
@@ -255,7 +267,10 @@ final class ImprovementChecklist {
         var available = ranking.compactMap { byID[$0] }
         var selected: [Item] = []
         for goal in goals {
-            guard let item = available.first(where: { $0.goal == goal }) else { return nil }
+            let pickedStrategies = Set(selected.filter { $0.goal == goal }.compactMap(\.strategy))
+            guard let item = available.first(where: {
+                $0.goal == goal && ($0.strategy.map { !pickedStrategies.contains($0) } ?? true)
+            }) else { return nil }
             selected.append(item)
             available.removeAll { $0.id == item.id }
         }
@@ -264,9 +279,11 @@ final class ImprovementChecklist {
 
     func toggle(_ item: Item, in key: String) {
         guard var window = windows[key], window.isGenerated,
-              window.items.contains(where: { $0.id == item.id }) else { return }
+              window.items.contains(where: { $0.id == item.id && $0.action == item.action }) else { return }
         if window.checked.remove(item.id) == nil { window.checked.insert(item.id) }
-        save(window, for: key)
+        if save(window, for: key) {
+            ActionLearningStore.shared.setCompleted(window.checked.contains(item.id), item: item.feedback(in: key))
+        }
     }
 
     func clear() {

@@ -79,6 +79,13 @@ final class ActivityMapTests: XCTestCase {
         XCTAssertEqual(FoodIdea.distinctIdeas(ideas, excluding: ["dal and rice"]).map(\.meal), ["Curd and fruit", "Spinach roti"])
     }
 
+    func testFoodIdeasKeepsCompleteReplyBeforeTrailingModelText() throws {
+        let reply = #"{"ideas":[{"meal":"Apple and curd","reason":"Use the snack marked \"ready }\"."}]}<turn|>{"next":"example"}"#
+        let ideas = try FoodIdea.decode(reply)
+        XCTAssertEqual(ideas.map(\.meal), ["Apple and curd"])
+        XCTAssertEqual(ideas.first?.reason, "Use the snack marked \"ready }\".")
+    }
+
     @MainActor
     func testFoodIdeasRetryMalformedOutputAndReturnPartialResultsImmediately() async throws {
         let context = FoodIdea.Context(prompt: "Goal focus: Food Focus.", loggedMeals: ["dal and rice"])
@@ -99,6 +106,64 @@ final class ActivityMapTests: XCTestCase {
         }
         XCTAssertEqual(attempts, 1)
         XCTAssertEqual(partial.map(\.meal), [good.meal])
+    }
+
+    @MainActor
+    func testFoodIdeasDoesNotImmediatelyRetryAnOnDeviceTimeout() async {
+        let context = FoodIdea.Context(prompt: "Goal focus: Food Focus.", loggedMeals: [])
+        var attempts = 0
+        do {
+            _ = try await FoodIdea.generate(context: context) { _ in
+                attempts += 1
+                throw LocalModelRunError.timedOut
+            }
+            XCTFail("A model timeout should reach the caller.")
+        } catch LocalModelRunError.timedOut {
+            XCTAssertEqual(attempts, 1)
+        } catch {
+            XCTFail("Unexpected error")
+        }
+    }
+
+    func testActionFeedbackCountsOneExposureAndKeepsRatingSeparateFromCompletion() {
+        let item = ActionFeedback.Item(surface: .foodIdeas, window: "2026-12-07", action: "Swap in a chickpea wrap", goal: nil)
+        var feedback = ActionFeedback(item: item)
+        feedback.record(.shown, now: date)
+        feedback.record(.shown, now: date)
+        XCTAssertEqual(feedback.events.map(\.kind), [.shown])
+        XCTAssertNil(feedback.completion)
+        XCTAssertNil(feedback.rating)
+
+        feedback.record(.completed, now: date)
+        feedback.record(.disliked, now: date)
+        XCTAssertEqual(feedback.completion, true)
+        XCTAssertEqual(feedback.rating, .disliked)
+        let profile = ActionLearningProfile(records: [feedback])
+        XCTAssertLessThan(profile.patterns(for: .foodIdeas).first?.score ?? 0, 0)
+        XCTAssertTrue(profile.guidance(for: .foodIdeas)?.contains("Offer fewer food swaps") == true)
+        XCTAssertNil(profile.guidance(for: .checklist))
+
+        feedback.record(.unchecked, now: date)
+        feedback.record(.ratingCleared, now: date)
+        XCTAssertEqual(feedback.completion, false)
+        XCTAssertNil(feedback.rating)
+        XCTAssertNil(ActionLearningProfile(records: [feedback]).guidance(for: .foodIdeas))
+    }
+
+    func testActionFeedbackReplayRanksPreferredIdeasWithoutTreatingUnratedAsDisliked() {
+        let rated = ActionFeedback.Item(surface: .foodIdeas, window: "2026-12-06", action: "Fruit snack", goal: nil)
+        let shown = ActionFeedback.Item(surface: .foodIdeas, window: "2026-12-06", action: "Lentil soup", goal: nil)
+        let newSnack = ActionFeedback.Item(surface: .foodIdeas, window: "2026-12-07", action: "Pear snack", goal: nil)
+        var preference = ActionFeedback(item: rated)
+        preference.record(.liked, now: date)
+        var neutral = ActionFeedback(item: shown)
+        neutral.record(.shown, now: date)
+        let merged = ActionFeedback.merged([preference, neutral], with: [preference, neutral])
+        XCTAssertEqual(merged.count, 2)
+        XCTAssertEqual(merged.first { $0.item == rated }?.events.count, 2)
+        let profile = ActionLearningProfile(records: merged)
+        XCTAssertEqual(profile.rank([shown, newSnack], for: .foodIdeas, action: { $0 }), [newSnack, shown])
+        XCTAssertEqual(profile.patterns(for: .foodIdeas).first { $0.category == "legume meals" }?.disliked, 0)
     }
 
     func testActivityMapMakesIdentifiersReadableInSavedAndGeneratedProse() throws {
@@ -183,16 +248,142 @@ final class ActivityMapTests: XCTestCase {
     }
 
     @MainActor
+    func testChecklistPreservesValidChoicesAndFillsMissingGoalSlots() throws {
+        let sleep = ImprovementChecklist.Item(id: "sleep", goal: .sleep, action: "Plan bedtime")
+        let water = ImprovementChecklist.Item(id: "water", goal: .water, action: "Refill bottle")
+        let modelPick = ImprovementChecklist.Item(id: "model", goal: .water, action: "Keep water handy")
+        let catalog = [sleep, water, modelPick]
+        XCTAssertEqual(AdvancedModel.decodeRanking("A3, A10", allowed: ["A1", "A2", "A3"]), ["A3"])
+        XCTAssertEqual(try XCTUnwrap(ImprovementChecklist.completeSelection(
+            ["model"], for: [.sleep, .water], catalog: catalog)).map(\.id), ["sleep", "model"])
+        XCTAssertNil(ImprovementChecklist.completeSelection([], for: [.sleep], catalog: catalog))
+    }
+
+    @MainActor
+    func testChecklistUsesObservedGoalsAndCurrentCalendarWeek() throws {
+        let calendar = Calendar(identifier: .gregorian)
+        let today = calendar.startOfDay(for: date)
+        let now = try XCTUnwrap(calendar.date(bySettingHour: 15, minute: 0, second: 0, of: today))
+        let learning = ActionLearningProfile(records: [])
+        let settings = AppSettings(stepGoal: 8_000, movementGoalMinutes: 30)
+        let gaps = try [1, 3, 12].map { offset in
+            AdvancedAnalysis.Day(date: try XCTUnwrap(calendar.date(byAdding: .day, value: -offset, to: today)),
+                                 goals: [.sleep: 0.4], wearable: nil)
+        }
+        let empty = ChecklistPlan.make(days: gaps, settings: settings, now: now, learning: learning, calendar: calendar)
+        XCTAssertTrue(empty.goals.isEmpty)
+
+        let current = AdvancedAnalysis.Day(date: today, goals: [.water: 1, .steps: 0.975, .exercise: 0], wearable: nil)
+        let plan = ChecklistPlan.make(days: gaps + [current], settings: settings, now: now, learning: learning,
+                                      calendar: calendar)
+        XCTAssertEqual(Set(plan.goals), [.steps, .exercise])
+        XCTAssertEqual(plan.goals.count, 2)
+        XCTAssertTrue(plan.catalog.contains { $0.action.contains("200 steps") })
+        XCTAssertTrue(plan.catalog.contains { $0.evidence?.contains("0 of 30") == true })
+        XCTAssertTrue(plan.catalog.allSatisfy { $0.strategy != nil && $0.doneWhen != nil })
+
+        let choice = try XCTUnwrap(plan.catalog.first { $0.id == "steps-walking-break" })
+        let refresh = ChecklistPlan.make(days: [current], settings: settings, now: now, learning: learning,
+                                         previous: [choice], checked: [choice], calendar: calendar)
+        XCTAssertFalse(refresh.catalog.contains { $0.id == choice.id })
+        XCTAssertTrue(refresh.catalog.contains { $0.id == "steps-plan-route" })
+    }
+
+    @MainActor
+    func testChecklistUsesFeedbackAndOffersPlanningLateInTheDay() throws {
+        let calendar = Calendar(identifier: .gregorian)
+        let today = calendar.startOfDay(for: date)
+        let afternoon = try XCTUnwrap(calendar.date(bySettingHour: 15, minute: 0, second: 0, of: today))
+        let evening = try XCTUnwrap(calendar.date(bySettingHour: 22, minute: 0, second: 0, of: today))
+        let current = AdvancedAnalysis.Day(date: today, goals: [.steps: 0.5], wearable: nil)
+        let item = ActionFeedback.Item(surface: .checklist, window: "prior", action: "Try a walk",
+                                       goal: "steps", strategy: "walking breaks")
+        var feedback = ActionFeedback(item: item)
+        feedback.record(.disliked, now: afternoon)
+        let learning = ActionLearningProfile(records: [feedback])
+        let plan = ChecklistPlan.make(days: [current], settings: AppSettings(), now: afternoon,
+                                      learning: learning, calendar: calendar)
+        XCTAssertEqual(plan.catalog.first?.id, "steps-plan-route")
+        let late = ChecklistPlan.make(days: [current], settings: AppSettings(), now: evening,
+                                      learning: learning, calendar: calendar)
+        XCTAssertEqual(late.catalog.map(\.id), ["steps-set-out-shoes"])
+        XCTAssertEqual(AdvancedModel.decodeRanking(#"["A2","A2","invented","A1"] Extra text [ignored]"#,
+                                                   allowed: ["A1", "A2"]), ["A2", "A1"])
+        XCTAssertEqual(AdvancedModel.decodeRanking("I might use A1", allowed: ["A1"]), [])
+        let markdown = """
+        The available IDs are A1, A2, A3.
+        1.  **A2 (Exercise):** Take a movement break.
+            * Usefulness: supports the goal.
+        2. A1: Take a walking break.
+        3. A10: Unknown.
+        """
+        XCTAssertEqual(AdvancedModel.decodeRanking(markdown, allowed: ["A1", "A2", "A3"]), ["A2", "A1"])
+        XCTAssertEqual(AdvancedModel.decodeRanking("The available IDs are A1, A2, A3.", allowed: ["A1", "A2"]), [])
+    }
+
+    @MainActor
+    func testChecklistOffersFoodSwapWhenTaggedHistorySupportsIt() throws {
+        let calendar = Calendar(identifier: .gregorian)
+        let today = calendar.startOfDay(for: date)
+        let now = try XCTUnwrap(calendar.date(bySettingHour: 15, minute: 0, second: 0, of: today))
+        let yesterday = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: now))
+        let entries = [now, yesterday].map {
+            FoodEntry(text: "Sweetened tea", timestamp: $0, verdict: .unhealthy,
+                      assessment: nil, roast: nil, sugaryItemCount: 1)
+        }
+        let day = AdvancedAnalysis.Day(date: today, goals: [.food: 0.5], wearable: nil)
+        let plan = ChecklistPlan.make(days: [day], foodEntries: entries, settings: AppSettings(),
+                                      now: now, learning: .init(records: []), calendar: calendar)
+        XCTAssertEqual(plan.goals, [.food])
+        XCTAssertEqual(plan.catalog.first?.id, "food-swap-sweet-item")
+        XCTAssertTrue(plan.catalog.first?.evidence?.contains("2 days") == true)
+    }
+
+    @MainActor
     func testMedGemmaChecklistWhenModelIsInstalled() async throws {
         try XCTSkipUnless(BrainDumpModelArtifact.medGemma.hasVerifiedInstallation)
-        let goals: [ActivityMapGoal] = [.steps, .exercise, .steps, .water, .sleep]
-        let catalog = ImprovementChecklist.candidates(today: [.steps: 0.52, .exercise: 0.5, .water: 0.75, .sleep: 0.8],
-                                                       recent: [], settings: AppSettings()).filter { goals.contains($0.goal) }
-        let items = try await ImprovementChecklist.choose(goals: goals, catalog: catalog,
-                                                           context: "Profile: Movement Focus", provider: .medGemma)
-        let selected = try XCTUnwrap(items, "MedGemma returned an incomplete checklist.")
-        XCTAssertEqual(selected.map(\.goal), goals)
-        XCTAssertEqual(Set(selected.map(\.id)).count, 5)
+        try await checkChecklist(using: .medGemma)
+    }
+
+    @MainActor
+    func testGemmaChecklistWhenModelIsInstalled() async throws {
+        try XCTSkipUnless(BrainDumpModelArtifact.e2b.hasVerifiedInstallation)
+        try await checkChecklist(using: .gemma)
+    }
+
+    @MainActor
+    func testAppleChecklistWhenAvailable() async throws {
+        try XCTSkipUnless(BrainDumpModelManager.shared.availableProviders.contains(.apple))
+        try await checkChecklist(using: .apple)
+    }
+
+    @MainActor
+    private func checkChecklist(using provider: BrainDumpModelProvider) async throws {
+        let calendar = Calendar(identifier: .gregorian)
+        let now = try XCTUnwrap(calendar.date(bySettingHour: 15, minute: 0, second: 0, of: date))
+        let day = AdvancedAnalysis.Day(date: calendar.startOfDay(for: now),
+                                       goals: [.steps: 0.52, .exercise: 0.5, .water: 0.75, .sleep: 0.8],
+                                       wearable: nil)
+        let plan = ChecklistPlan.make(days: [day], settings: AppSettings(dailyScoreProfile: .movementFocus), now: now,
+                                      learning: .init(records: []), calendar: calendar)
+        let items = try await ImprovementChecklist.choose(goals: plan.goals, catalog: plan.catalog,
+                                                           context: plan.context, provider: provider)
+        let selected = try XCTUnwrap(items, "\(provider.label) returned an incomplete checklist.")
+        XCTAssertEqual(selected.map(\.goal), plan.goals)
+        XCTAssertEqual(Set(selected.map(\.id)).count, 3)
+        XCTAssertTrue(selected.allSatisfy { $0.evidence != nil && $0.doneWhen != nil })
+    }
+
+    @MainActor
+    func testMedGemmaFoodIdeasWhenModelIsInstalled() async throws {
+        try XCTSkipUnless(BrainDumpModelArtifact.medGemma.hasVerifiedInstallation)
+        let context = FoodIdea.Context(
+            prompt: "Goal focus: Food Focus. The user logged toast for breakfast and wants a different snack to try.",
+            loggedMeals: ["toast"]
+        )
+        let ideas = try await FoodIdea.generate(context: context, provider: .medGemma)
+        XCTAssertFalse(ideas.isEmpty)
+        XCTAssertTrue(ideas.allSatisfy { !$0.meal.isEmpty && !$0.reason.isEmpty })
     }
 
     func testGemmaE2BStillRunsWhenModelIsInstalled() async throws {

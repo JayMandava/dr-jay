@@ -77,8 +77,18 @@ final class DayCoordinator {
     public func claimSurroundingsFoodPick(idea: String) async -> Bool {
         let idea = idea.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !idea.isEmpty, idea.count <= 200 else { return false }
+        return await setSurroundingsFoodPick(idea: idea, completed: true, day: Date.now.dayKey)
+    }
+
+    func setSurroundingsFoodPick(idea: String, completed: Bool, day: String) async -> Bool {
+        guard day == Date.now.dayKey, !idea.isEmpty, idea.count <= 200 else { return false }
         return await claimSurroundings { log, _ in
             let previous = log.surroundingsFoodIdeas
+            if !completed {
+                guard let previous, previous.contains(idea) else { return nil }
+                log.surroundingsFoodIdeas = previous.filter { $0 != idea }
+                return { log.surroundingsFoodIdeas = previous }
+            }
             guard !(previous ?? []).contains(idea),
                   (previous ?? []).count < SurroundingsSuggestion.foodSlotCount else { return nil }
             log.surroundingsFoodIdeas = (previous ?? []) + [idea]
@@ -749,6 +759,7 @@ final class DayCoordinator {
     func resetAllData() async {
         ActivityMapSession.shared.clear()
         FoodIdeasSession.shared.clear()
+        ActionLearningStore.shared.clear()
         ImprovementChecklist.shared.clear()
         AdvancedPreferences.reset()
         wearablePatternReview?.cancel()
@@ -893,7 +904,8 @@ final class DayCoordinator {
         let logs = try context.fetch(FetchDescriptor<DailyLog>())
         try BackupManager.write(
             logs,
-            foodCorrectionMemories: SharedStore.loadFoodCorrectionMemories()
+            foodCorrectionMemories: SharedStore.loadFoodCorrectionMemories(),
+            actionFeedback: ActionLearningStore.shared.export
         )
     }
 
@@ -971,6 +983,7 @@ final class DayCoordinator {
         )
 
         try context.save()
+        try ActionLearningStore.shared.merge(payload.actionFeedback ?? [])
         await refreshToday()
         return payload.logs.count
     }

@@ -11,6 +11,8 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var healthKitError: String?
     @State private var showResetConfirmation = false
+    @State private var showClearSuggestionLearning = false
+    @State private var suggestionLearningError: String?
     @State private var isResetting = false
     @State private var resetError: String?
     @State private var showImporter = false
@@ -168,6 +170,13 @@ struct SettingsView: View {
                         .onChange(of: patternNotifications) { _, enabled in
                             if enabled { Task { _ = await NotificationManager.requestAuthorization() } }
                         }
+                    Button("Clear suggestion learning", role: .destructive) {
+                        suggestionLearningError = nil
+                        showClearSuggestionLearning = true
+                    }
+                    if let suggestionLearningError {
+                        Text(suggestionLearningError).font(.caption).foregroundStyle(.secondary)
+                    }
                 } header: {
                     Text("Advanced Analysis")
                 } footer: {
@@ -300,6 +309,21 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(DrJayTheme.canvas)
             .navigationTitle("Settings")
+            .confirmationDialog("Clear suggestion learning?", isPresented: $showClearSuggestionLearning,
+                                titleVisibility: .visible) {
+                Button("Clear suggestion learning", role: .destructive) {
+                    guard ActionLearningStore.shared.clear() else {
+                        suggestionLearningError = "Couldn’t clear suggestion learning. Try again."
+                        return
+                    }
+                    do { try DayCoordinator.shared.writeBackupNow() } catch {
+                        AppLogger.report(error, operation: "Update backup after clearing learning", logger: AppLogger.backup)
+                        suggestionLearningError = "Learning cleared. The backup couldn’t be updated."
+                    }
+                }
+            } message: {
+                Text("This clears recorded suggestion feedback used to personalize future ideas. Your logs and current checklists stay available.")
+            }
             .confirmationDialog(
                 "Reset all app data?",
                 isPresented: $showResetConfirmation,

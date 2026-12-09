@@ -21,10 +21,8 @@ struct ActivityMapDeepDive: Decodable {
     }
 
     static func decode(_ response: String) throws -> Self {
-        guard let first = response.firstIndex(of: "{"), let last = response.lastIndex(of: "}"), first < last else {
-            throw ReportError.invalidReport
-        }
-        return try JSONDecoder().decode(Self.self, from: Data(response[first...last].utf8))
+        guard let data = ModelJSON.firstObject(in: response) else { throw ReportError.invalidReport }
+        return try JSONDecoder().decode(Self.self, from: data)
     }
 
     @MainActor
@@ -78,12 +76,13 @@ struct ActivityMapDeepDive: Decodable {
             "Sleep and water streak: \(streak.current) current, \(streak.longest) longest.",
             "Band coverage: \(syncedSteps) days of steps, \(syncedWater) days of water entries."
         ]
-        return (Array(context.prefix(3)) + goals + Array(context.dropFirst(3)) + wearables + associations + shifts).joined(separator: "\n")
+        return (Array(context.prefix(3)) + goals + Array(context.dropFirst(3)) + wearables + associations + shifts
+                + ActionLearningStore.shared.profile(now: now).evidence).joined(separator: "\n")
     }
 
     static func generate(facts: String, provider: BrainDumpModelProvider) async throws -> Self {
         let instructions = """
-        Write a personal wellness review in plain English using only the supplied history. In What summarize the profile and cite the strongest logged numbers. Make its first sentence a concise standalone finding. In Why explain what the observations could mean for the person's goals and distinguish associations from causes. In How suggest two or three practical next steps based on the same observations. Mention sparse data when it matters. Choose up to three action priority IDs from sleep, water, food, steps, exercise. Put the strongest priority first and use only priorities supported by recorded data. Use two or three short sentences per section. Avoid diagnoses, treatment, supplement or medication recommendations, alcohol or nicotine plans, clinical thresholds, and claims about private notes. Do not infer what was done on unlogged days. Use readable names, including “on track.”
+        Write a personal wellness review in plain English using only the supplied history. In What summarize the profile and cite the strongest logged numbers. Make its first sentence a concise standalone finding. In Why explain what the observations could mean for the person's goals and distinguish associations from causes. In How suggest two or three practical next steps based on the same observations. Mention sparse data when it matters. Choose up to three action priority IDs from sleep, water, food, steps, exercise. Put the strongest priority first and use only priorities supported by recorded data. Use two or three short sentences per section. Avoid diagnoses, treatment, supplement or medication recommendations, alcohol or nicotine plans, clinical thresholds, and claims about private notes. Do not infer what was done on unlogged days. Treat feedback and check-offs as reported preferences and actions, never as health outcomes. Use readable names, including “on track.”
         """
         let report: Self
         if provider == .apple {
@@ -439,6 +438,7 @@ struct ActivityMapDeepDiveView: View {
             guard !Task.isCancelled else { return }
             AppLogger.report(error, operation: "Generate Activity Map deep dive", logger: AppLogger.health)
             message = (error as? ActivityMapDeepDive.ReportError)?.errorDescription
+                ?? (error as? LocalModelRunError)?.errorDescription
                 ?? "Couldn’t complete the report with the selected Insights model."
         }
     }

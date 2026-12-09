@@ -10,7 +10,7 @@ import Foundation
 /// reinstall, a new device, or just wanting your history in a plain file.
 enum BackupManager {
     private static let fileName = "dr-jay-backup.json"
-    private static let currentVersion = 15
+    private static let currentVersion = 16
 
     enum BackupError: LocalizedError {
         case unsupportedVersion(Int)
@@ -62,6 +62,7 @@ enum BackupManager {
         /// Optional keeps version 1–4 backups decodable. For those versions,
         /// memories can be inferred from manually corrected food entries.
         var foodCorrectionMemories: [FoodCorrectionMemory]?
+        var actionFeedback: [ActionFeedback]? = nil
     }
 
     static var fileURL: URL {
@@ -75,6 +76,7 @@ enum BackupManager {
     static func write(
         _ logs: [DailyLog],
         foodCorrectionMemories: [FoodCorrectionMemory] = [],
+        actionFeedback: [ActionFeedback] = [],
         to url: URL = fileURL
     ) throws {
         let payload = BackupPayload(
@@ -107,7 +109,8 @@ enum BackupManager {
                     wearableSummary: $0.wearableSummary
                 )
             },
-            foodCorrectionMemories: foodCorrectionMemories
+            foodCorrectionMemories: foodCorrectionMemories,
+            actionFeedback: actionFeedback
         )
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601

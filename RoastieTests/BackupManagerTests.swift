@@ -2,6 +2,22 @@ import XCTest
 @testable import Roastie
 
 final class BackupManagerTests: XCTestCase {
+    func testSuggestionFeedbackRoundTripsWithoutDuplicatingEvents() throws {
+        let item = ActionFeedback.Item(surface: .checklist, window: "2026-12-07", action: "Take a walking break", goal: "steps")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var record = ActionFeedback(item: item)
+        record.record(.liked, now: now)
+        record.record(.completed, now: now)
+        record.record(.unchecked, now: now)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try BackupManager.write([], actionFeedback: [record], to: url)
+        let restored = try XCTUnwrap(BackupManager.read(from: url).actionFeedback)
+        XCTAssertEqual(ActionFeedback.merged([record], with: restored), [record])
+        XCTAssertEqual(restored.first?.rating, .liked)
+        XCTAssertEqual(restored.first?.completion, false)
+    }
+
     func testBackupRoundTripAndRestorePreserveHistory() throws {
         let source = DailyLog(dayKey: "2026-09-23", date: TestSupport.date(23), waterGoalBottles: 5)
         source.surroundingsBonusEarnedAt = TestSupport.date(23, hour: 14)
@@ -65,7 +81,7 @@ final class BackupManagerTests: XCTestCase {
         let restored = DailyLog(dayKey: entry.dayKey, date: .distantPast, waterGoalBottles: 1)
         BackupManager.restore(entry, into: restored)
 
-        XCTAssertEqual(payload.version, 15)
+        XCTAssertEqual(payload.version, 16)
         XCTAssertEqual(restored.surroundingsBonusEarnedAt, source.surroundingsBonusEarnedAt)
         XCTAssertEqual(restored.surroundingsFoodIdeas, ["Dal and rice", "Add a banana as a cool snack."])
         XCTAssertEqual(restored.waterCorrections, 2)

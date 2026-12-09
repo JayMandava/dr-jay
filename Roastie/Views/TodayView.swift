@@ -318,10 +318,14 @@ struct TodayView: View {
             }
             .sheet(isPresented: $showFoodIdeas) {
                 if let ideas = foodIdeas.ideas(forLocation: settings.surroundingsAwarenessEnabled) {
+                    let day = Date.now.dayKey
                     SurroundingsFoodIdeasSheet(
                         ideas: ideas,
                         foodPicks: today?.surroundingsFoodIdeas ?? [],
-                        onPickFood: { await DayCoordinator.shared.claimSurroundingsFoodPick(idea: $0) }
+                        day: day,
+                        onPickFood: { meal, completed in
+                            await DayCoordinator.shared.setSurroundingsFoodPick(idea: meal, completed: completed, day: day)
+                        }
                     )
                 }
             }

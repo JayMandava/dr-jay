@@ -553,14 +553,28 @@ private final class BrainDumpModelDownloader: NSObject, URLSessionDownloadDelega
 actor GemmaBrainDumpService {
     static let shared = GemmaBrainDumpService()
 
+    private var requestInProgress = false
+
+    private func acquireRuntime() async throws {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while requestInProgress {
+            guard ContinuousClock.now < deadline else { throw LocalModelRunError.busy }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try Task.checkCancellation()
+        requestInProgress = true
+    }
+
     private var loadedEngine: (engine: Engine, config: EngineConfig)?
     private var engineLoad: EngineLoad?
     private var unavailablePhotoMetal: Set<BrainDumpModelArtifact> = []
 
-    private struct EngineLoad {
-        let id = UUID()
+    private final class EngineLoad {
         let config: EngineConfig
-        let task: Task<Engine, Error>
+        var task: Task<Void, Never>?
+        var result: Result<Engine, Error>?
+
+        init(config: EngineConfig) { self.config = config }
     }
 
     private func loadEngine(artifact: BrainDumpModelArtifact, needsVision: Bool, metal: Bool = false) async throws -> Engine {
@@ -570,17 +584,15 @@ actor GemmaBrainDumpService {
            loadedEngine.config.backend == backend,
            !needsVision || loadedEngine.config.visionBackend != nil { return loadedEngine.engine }
         if let engineLoad {
+            let matches = engineLoad.config.modelPath == path && engineLoad.config.backend == backend
+                && (!needsVision || engineLoad.config.visionBackend != nil)
             do {
                 let candidate = try await finishLoading(engineLoad)
-                if engineLoad.config.modelPath == path, engineLoad.config.backend == backend,
-                   !needsVision || engineLoad.config.visionBackend != nil {
-                    return candidate
-                }
+                try Task.checkCancellation()
+                if matches { return candidate }
             } catch {
-                guard !engineLoad.task.isCancelled,
-                      engineLoad.config.backend != backend || (!needsVision && engineLoad.config.visionBackend != nil) else {
-                    throw error
-                }
+                try Task.checkCancellation()
+                if matches || engineLoad.result == nil { throw error }
             }
             return try await loadEngine(artifact: artifact, needsVision: needsVision, metal: metal)
         }
@@ -593,35 +605,48 @@ actor GemmaBrainDumpService {
             modelPath: path,
             backend: backend,
             visionBackend: needsVision ? .cpu(threadCount: 4) : nil,
-            maxNumTokens: 2_048,
+            maxNumTokens: artifact == .medGemma ? 4_096 : 2_048,
             cacheDir: artifact.cacheURL.path(percentEncoded: false)
         )
         loadedEngine = nil
-        let load = EngineLoad(config: configuration, task: Task {
-            let candidate = Engine(engineConfig: configuration)
-            try await candidate.initialize()
-            try Task.checkCancellation()
-            return candidate
-        })
+        let load = EngineLoad(config: configuration)
         engineLoad = load
+        load.task = Task {
+            let candidate = Engine(engineConfig: configuration)
+            let result: Result<Engine, Error>
+            do {
+                try await candidate.initialize()
+                try Task.checkCancellation()
+                result = .success(candidate)
+            } catch {
+                result = .failure(error)
+            }
+            load.result = result
+            load.task = nil
+            if engineLoad === load {
+                if case .success(let ready) = result { loadedEngine = (ready, configuration) }
+                engineLoad = nil
+            }
+        }
         return try await finishLoading(load)
     }
 
     private func finishLoading(_ load: EngineLoad) async throws -> Engine {
-        do {
-            let candidate = try await load.task.value
-            if engineLoad?.id == load.id {
-                loadedEngine = (candidate, load.config)
-                engineLoad = nil
-            }
-            return candidate
-        } catch {
-            if engineLoad?.id == load.id { engineLoad = nil }
-            throw error
+        // Keep the actual native load registered until it finishes, even if a
+        // caller stops waiting. A retry must never start a second cold load.
+        let deadline = ContinuousClock.now + .seconds(45)
+        while load.result == nil {
+            guard ContinuousClock.now < deadline else { throw LocalModelRunError.loadingTooLong }
+            try await Task.sleep(for: .milliseconds(100))
         }
+        try Task.checkCancellation()
+        guard let result = load.result else { throw LocalModelRunError.loadingTooLong }
+        return try result.get()
     }
 
     func respond(to turns: [BrainDumpConversationTurn], instructions: String, provider: BrainDumpModelProvider) async throws -> String {
+        try await acquireRuntime()
+        defer { requestInProgress = false }
         guard let artifact = provider.artifact else { throw CancellationError() }
         let engine = try await loadEngine(artifact: artifact, needsVision: false)
 
@@ -653,21 +678,33 @@ actor GemmaBrainDumpService {
     }
 
     func prepareFoodPhotos(artifact: BrainDumpModelArtifact, useMetal: Bool) async throws {
+        try await acquireRuntime()
+        defer { requestInProgress = false }
         _ = try await photoEngine(artifact: artifact, useMetal: useMetal)
     }
 
     func interpretActivityMap(_ prompt: String, instructions: String, provider: BrainDumpModelProvider,
                               thinking: Bool? = nil, maxOutputTokens: Int = 384) async throws -> String {
+        try await acquireRuntime()
+        defer { requestInProgress = false }
         guard let artifact = provider.artifact else { throw CancellationError() }
         let engine = try await loadEngine(artifact: artifact, needsVision: false)
         try Task.checkCancellation()
         let usesThinking = thinking ?? (provider == .gemmaE4B || provider == .medGemma)
+        let directMedGemma = provider == .medGemma && !usesThinking
+        let systemMessage = directMedGemma ? Self.escapeMedGemmaText(instructions) : instructions
         let conversation = try await engine.createConversation(with: ConversationConfig(
-            systemMessage: Message(instructions, role: .system),
+            systemMessage: Message(systemMessage, role: .system),
             samplerConfig: try SamplerConfig(topK: 20, topP: 0.9, temperature: 0.25, seed: 19),
             thinkingConfig: ThinkingConfig(enableThinking: usesThinking, thinkingTokenBudget: 256),
-            automaticToolCalling: false
+            automaticToolCalling: false,
+            chatTemplate: directMedGemma ? Self.medGemmaDirectAnswerTemplate : nil
         ))
+        if provider == .medGemma {
+            return try await Self.runMedGemma(directMedGemma ? Self.escapeMedGemmaText(prompt) : prompt,
+                                              conversation: conversation, thinking: usesThinking,
+                                              maxOutputTokens: maxOutputTokens)
+        }
         let reply = try await conversation.sendMessage(
             Message(prompt), maxOutputTokens: maxOutputTokens,
             thinkingConfig: ThinkingConfig(enableThinking: usesThinking, thinkingTokenBudget: 256)
@@ -675,8 +712,74 @@ actor GemmaBrainDumpService {
         return reply.toString
     }
 
+    // MedGemma can open a thought channel with the bundle's default text
+    // template even when thinking is disabled. Close an empty thought block
+    // before generating the answer. This template is used for text only.
+    private static let medGemmaDirectAnswerTemplate = #"""
+    {{- bos_token -}}
+    {%- for message in messages -%}
+      {{- '<|turn>' + message['role'] + '\n' -}}
+      {%- if message['content'] is string -%}
+        {{- message['content'] -}}
+      {%- else -%}
+        {%- for part in message['content'] -%}
+          {{- part['text'] -}}
+        {%- endfor -%}
+      {%- endif -%}
+      {{- '<turn|>\n' -}}
+    {%- endfor -%}
+    {%- if add_generation_prompt -%}
+      {{- '<|turn>model\n<|channel>thought\n<channel|>' -}}
+    {%- endif -%}
+    """#
+
+    private static func escapeMedGemmaText(_ text: String) -> String {
+        text.replacingOccurrences(of: "<|", with: "‹|")
+            .replacingOccurrences(of: "|>", with: "|›")
+    }
+
+    private static func runMedGemma(_ prompt: String, conversation: Conversation,
+                                    thinking: Bool, maxOutputTokens: Int) async throws -> String {
+        do {
+            return try await withThrowingTaskGroup(of: String.self) { group in
+                group.addTask {
+                    let chunks = await conversation.sendMessageStream(
+                        Message(prompt), extraContext: ["enable_thinking": thinking], maxOutputTokens: maxOutputTokens,
+                        thinkingConfig: ThinkingConfig(enableThinking: thinking, thinkingTokenBudget: thinking ? 256 : 0)
+                    )
+                    var text = ""
+                    var sawReasoning = false
+                    for try await chunk in chunks {
+                        text += chunk.toString
+                        sawReasoning = sawReasoning || chunk.channels["thought"] != nil
+                    }
+                    try Task.checkCancellation()
+                    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        AppLogger.health.notice("MedGemma ended without a final answer. Reasoning channel seen: \(sawReasoning)")
+                        throw LocalModelRunError.emptyResponse
+                    }
+                    return text
+                }
+                group.addTask {
+                    try await Task.sleep(for: .seconds(maxOutputTokens <= 320 ? 55 : 100))
+                    throw LocalModelRunError.timedOut
+                }
+                defer { group.cancelAll() }
+                guard let result = try await group.next() else { throw LocalModelRunError.emptyResponse }
+                return result
+            }
+        } catch {
+            // Stream cancellation ends Swift's iterator. The native job also
+            // needs an explicit stop before another request can use the engine.
+            try? await conversation.cancel()
+            throw error
+        }
+    }
+
     func describeFoodPhoto(_ image: Data, instructions: String, artifact: BrainDumpModelArtifact,
                            useMetal: Bool) async throws -> (text: String, metal: Bool) {
+        try await acquireRuntime()
+        defer { requestInProgress = false }
         if useMetal, !unavailablePhotoMetal.contains(artifact) {
             do {
                 return (try await sendPhoto(image, instructions: instructions, artifact: artifact, metal: true), true)
@@ -723,8 +826,7 @@ actor GemmaBrainDumpService {
     func unload(artifact: BrainDumpModelArtifact) {
         let path = artifact.finalURL.path(percentEncoded: false)
         if engineLoad?.config.modelPath == path {
-            engineLoad?.task.cancel()
-            engineLoad = nil
+            engineLoad?.task?.cancel()
         }
         if loadedEngine?.config.modelPath == path { loadedEngine = nil }
         unavailablePhotoMetal.remove(artifact)
@@ -735,6 +837,58 @@ actor GemmaBrainDumpService {
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
+    }
+}
+
+enum ModelJSON {
+    static func firstObject(in response: String) -> Data? {
+        firstValue(in: response, opening: "{", closing: "}")
+    }
+
+    static func firstArray(in response: String) -> Data? {
+        firstValue(in: response, opening: "[", closing: "]")
+    }
+
+    private static func firstValue(in response: String, opening: Character, closing: Character) -> Data? {
+        guard let start = response.firstIndex(of: opening) else { return nil }
+        var depth = 0
+        var quoted = false
+        var escaped = false
+        for index in response.indices[start...] {
+            let character = response[index]
+            if quoted {
+                if escaped {
+                    escaped = false
+                } else if character == "\\" {
+                    escaped = true
+                } else if character == "\"" {
+                    quoted = false
+                }
+                continue
+            }
+            switch character {
+            case "\"": quoted = true
+            case opening: depth += 1
+            case closing:
+                depth -= 1
+                if depth == 0 { return Data(response[start...index].utf8) }
+            default: break
+            }
+        }
+        return nil
+    }
+}
+
+enum LocalModelRunError: LocalizedError {
+    case busy, loadingTooLong, timedOut, emptyResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .busy: "The on-device model is still working on another request."
+        case .loadingTooLong: "The on-device model is taking too long to load."
+        case .timedOut: "MedGemma took too long to respond."
+        case .emptyResponse: "MedGemma didn’t return a response."
+        }
     }
 }
 

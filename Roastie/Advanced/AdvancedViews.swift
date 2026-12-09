@@ -35,25 +35,10 @@ struct ImprovementChecklistCard: View {
             if let window = checklist.windows[key], window.isGenerated {
                 ForEach(window.items) { item in
                     let checked = window.checked.contains(item.id)
-                    Button {
+                    ActionFeedbackRow(item: item.feedback(in: key), evidence: item.evidence, checked: checked,
+                                      doneWhen: item.doneWhen) {
                         checklist.toggle(item, in: key)
-                    } label: {
-                        Label {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(item.action)
-                                if let evidence = item.evidence {
-                                    Text(evidence)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        } icon: {
-                            Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(checked ? .isSelected : [])
                 }
                 ChecklistBonusFooter(earned: window.bonusEarned)
                 if isGenerating { ProgressView("Refreshing…").font(.caption) }
@@ -84,6 +69,93 @@ struct ImprovementChecklistCard: View {
                 do { try await Task.sleep(for: .seconds(delay)) }
                 catch { return }
             }
+        }
+    }
+}
+
+struct ActionFeedbackRow: View {
+    let item: ActionFeedback.Item
+    let evidence: String?
+    let checked: Bool
+    var canToggle = true
+    var doneWhen: String? = nil
+    let onToggle: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var learning = ActionLearningStore.shared
+
+    var body: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 4))
+        layout {
+            Button(action: onToggle) {
+                Label {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.action)
+                        if let evidence {
+                            Text(evidence).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                } icon: {
+                    Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(checked ? DrJayTheme.primary : Color.secondary)
+                        .accessibilityHidden(true)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canToggle)
+            .accessibilityAddTraits(checked ? .isSelected : [])
+            .accessibilityHint(doneWhen ?? "")
+            HStack(spacing: 0) {
+                ratingButton(.liked, symbol: "hand.thumbsup", label: "Like")
+                ratingButton(.disliked, symbol: "hand.thumbsdown", label: "Dislike")
+            }
+        }
+        .onScrollVisibilityChange(threshold: 0.5) { visible in
+            if visible { learning.observe(item) }
+        }
+        .id(item.id)
+    }
+
+    private func ratingButton(_ rating: ActionFeedback.Rating, symbol: String, label: String) -> some View {
+        let selected = learning.rating(for: item) == rating
+        return Button {
+            learning.rate(item, as: rating)
+        } label: {
+            Image(systemName: selected ? symbol + ".fill" : symbol)
+                .font(.caption)
+                .foregroundStyle(selected ? DrJayTheme.primary : Color.secondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(label) \(item.action)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct ActionFollowThroughCard: View {
+    @State private var learning = ActionLearningStore.shared
+
+    var body: some View {
+        let evidence = learning.profile().evidence
+        if !evidence.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Follow-through", systemImage: "checklist")
+                    .font(.headline)
+                Text("Last 90 days").font(.caption).foregroundStyle(.secondary)
+                ForEach(evidence, id: \.self) { observation in
+                    Text(observation)
+                        .font(.subheadline)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .clinicalCard()
         }
     }
 }

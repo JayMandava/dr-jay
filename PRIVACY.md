@@ -36,6 +36,10 @@ The app does not track background location. Coordinates and weather are kept onl
 
 Food Ideas are general wellness suggestions. They do not alter goals, core scores, verdicts, or streaks. With Location on, reaching your water goal after opening Food Ideas can earn a separate +1. Checking off any food idea earns one Food Ideas bonus point per day. Food Ideas saves the latest set on the device so you can reopen it. This set is excluded from backups. The water bonus time and ideas you mark as followed are also saved in the daily log and JSON backups. Turning Location off keeps Food Ideas and previously earned bonuses available. Reset App Data removes them with the rest of your logs.
 
+## Suggestion feedback
+
+Food Ideas and the Improvement Checklist record which suggestions you saw, your ratings, and check-offs or reversals. Dr Jay uses recent feedback on your device to personalize suggested actions and show follow-through patterns. These patterns describe reported actions and preferences. Feedback is included in Dr Jay’s JSON export and restored on import. You can clear the learning history in Advanced Analysis settings.
+
 ## Brain Dump
 
 Brain Dump messages and responses exist only in memory for the open conversation. Closing the pane discards them. They are not saved to history, logged by Dr Jay, exported, or used to train a model. The pane obscures its contents when the app becomes inactive. This is not a guarantee against screenshots you take or records created outside the app.
