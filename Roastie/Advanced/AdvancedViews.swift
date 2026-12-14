@@ -19,7 +19,7 @@ struct ImprovementChecklistCard: View {
                 Button {
                     let requestedAt = Date.now
                     now = requestedAt
-                    Task { await DayCoordinator.shared.prepareImprovementChecklist(now: requestedAt, refresh: true) }
+                    checklist.requestRefresh(now: requestedAt)
                 } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
@@ -174,6 +174,56 @@ struct ChecklistBonusFooter: View {
     }
 }
 
+private struct WearableChangeRow: View {
+    let change: AdvancedAnalysis.Change
+
+    @AppStorage(AdvancedPreferences.wearablePlaceNotes, store: AppConfig.sharedDefaults)
+    private var savedPlaces = Data()
+    @State private var draft = ""
+    @State private var editingPlace = false
+
+    private var places: [String: String] {
+        (try? JSONDecoder().decode([String: String].self, from: savedPlaces)) ?? [:]
+    }
+
+    var body: some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(change.readings.enumerated()), id: \.offset) { _, comparison in
+                    JustifiedParagraph(change.detail(for: comparison), size: 12, relativeTo: .caption)
+                }
+                Button(places[change.id] == nil ? "Add Place Note" : "Edit Place Note") {
+                    draft = places[change.id] ?? ""
+                    editingPlace = true
+                }
+                .font(.caption.weight(.semibold))
+            }
+            .padding(.top, 4)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                JustifiedParagraph(change.description, size: 15, relativeTo: .subheadline, color: .label)
+                if let place = places[change.id] {
+                    Label(place, systemImage: "mappin")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .alert("Place Note", isPresented: $editingPlace) {
+            TextField("e.g. Home, office, or gym", text: $draft)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                let note = String(draft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+                var updated = places
+                updated[change.id] = note.isEmpty ? nil : note
+                if let data = try? JSONEncoder().encode(updated) { savedPlaces = data }
+            }
+        } message: {
+            Text("Add where you were for these readings. The note stays on this device.")
+        }
+    }
+}
+
 struct AdvancedPatternCard: View {
     let logs: [DailyLog]
     let settings: AppSettings
@@ -228,26 +278,21 @@ struct AdvancedPatternCard: View {
                     let wearableDays = analysis.days.filter { $0.wearable != nil }.count
                     Text("\(goalDays) days with goal logs · \(wearableDays) days with band readings")
                         .font(.caption)
-                    Text("There isn’t enough comparable data to show a pattern yet.")
-                        .foregroundStyle(.secondary)
+                    JustifiedParagraph("There isn’t enough comparable data to show a pattern yet.",
+                                       size: 15, relativeTo: .subheadline)
                 }
                 ForEach(analysis.changes.prefix(3)) { change in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(change.day, format: .dateTime.month(.abbreviated).day())
-                            .font(.caption.weight(.semibold))
-                        Text(change.description)
-                    }
+                    WearableChangeRow(change: change)
                 }
                 ForEach(ranked.prefix(3)) { association in
                     Divider()
                     Text(association.goal.title)
                         .font(.subheadline.weight(.semibold))
-                    Text(association.description)
+                    JustifiedParagraph(association.description, size: 15, relativeTo: .subheadline, color: .label)
                 }
                 if !analysis.associations.isEmpty || !analysis.changes.isEmpty {
-                    Text("These are observations from your logs. Timing, activity, and band measurement can affect readings.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    JustifiedParagraph("These are observations from your logs. Timing, activity, and band measurement can affect readings.",
+                                       size: 12, relativeTo: .caption)
                 }
             } else {
                 ProgressView("Comparing recorded days…")

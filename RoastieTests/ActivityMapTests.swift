@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import Roastie
 
 final class ActivityMapTests: XCTestCase {
@@ -189,9 +190,14 @@ final class ActivityMapTests: XCTestCase {
         }
         let changed = WearableDaySummary.Reading(time: today, value: 77)
         let quiet = AdvancedAnalysis.Day(date: today, goals: [:], wearable: .init(heartRateSlots: [0: changed]))
-        let repeated = AdvancedAnalysis.Day(date: today, goals: [:], wearable: .init(heartRateSlots: [0: changed, 1: changed]))
+        let later = WearableDaySummary.Reading(time: today.addingTimeInterval(30 * 60), value: 79)
+        let repeated = AdvancedAnalysis.Day(date: today, goals: [:], wearable: .init(heartRateSlots: [0: changed, 1: later]))
         XCTAssertTrue(AdvancedAnalysis.build(baseline + [quiet], now: today).changes.isEmpty)
-        XCTAssertEqual(AdvancedAnalysis.build(baseline + [repeated], now: today).changes.first?.slots, 2)
+        let finding = AdvancedAnalysis.build(baseline + [repeated], now: today).changes.first
+        XCTAssertEqual(finding?.slots, 2)
+        XCTAssertEqual(finding?.readings.map(\.reading.time), [today, later.time])
+        XCTAssertEqual(finding?.readings.map(\.baseline), [65, 65])
+        XCTAssertEqual(finding?.readings.map(\.days), [6, 6])
     }
 
     func testChecklistDateChangesAtLocalNoon() {
@@ -384,6 +390,65 @@ final class ActivityMapTests: XCTestCase {
         let ideas = try await FoodIdea.generate(context: context, provider: .medGemma)
         XCTAssertFalse(ideas.isEmpty)
         XCTAssertTrue(ideas.allSatisfy { !$0.meal.isEmpty && !$0.reason.isEmpty })
+    }
+
+    @MainActor
+    func testMedGemmaQueuesChecklistWhileGeneratingFoodIdeas() async throws {
+        try XCTSkipUnless(BrainDumpModelArtifact.medGemma.hasVerifiedInstallation)
+        let context = FoodIdea.Context(
+            prompt: "Goal focus: Food Focus. The user logged toast for breakfast and wants a different snack to try.",
+            loggedMeals: ["toast"]
+        )
+        async let ideas = FoodIdea.generate(context: context, provider: .medGemma)
+        try await checkChecklist(using: .medGemma)
+        let result = try await ideas
+        XCTAssertFalse(result.isEmpty)
+    }
+
+    @MainActor
+    func testMedGemmaContinuesBothRequestsAfterLeavingApp() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["DRJAY_TEST_BACKGROUND"] == "1",
+                          "Requires the host to switch apps after the ready marker.")
+        try XCTSkipUnless(BrainDumpModelArtifact.medGemma.hasVerifiedInstallation)
+        let ready = XCTestExpectation(description: "The host backgrounds Dr Jay after generation starts")
+        let observer = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { _ in ready.fulfill() }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        var foodWork: Task<[FoodIdea], Error>?
+        var checklistWork: Task<Void, Error>?
+        let food = GenerationBackgroundTask(title: "Food Ideas") { foodWork?.cancel() }
+        let checklist = GenerationBackgroundTask(title: "Improvement Checklist") { checklistWork?.cancel() }
+        defer {
+            food.finish(success: false)
+            checklist.finish(success: false)
+            foodWork?.cancel()
+            checklistWork?.cancel()
+        }
+        let context = FoodIdea.Context(
+            prompt: "Goal focus: Food Focus. The user logged toast for breakfast and wants a different snack to try.",
+            loggedMeals: ["toast"]
+        )
+        let foodTask = Task { try await FoodIdea.generate(context: context, provider: .medGemma) }
+        foodWork = foodTask
+        food.preparedInput()
+        let checklistTask = Task { try await self.checkChecklist(using: .medGemma) }
+        checklistWork = checklistTask
+        checklist.preparedInput()
+
+        print("DRJAY_BACKGROUND_TEST_READY")
+        let transition = await XCTWaiter.fulfillment(of: [ready], timeout: 12)
+        guard transition == .completed else {
+            XCTFail("The app did not enter the background.")
+            return
+        }
+        let ideas = try await foodTask.value
+        XCTAssertFalse(ideas.isEmpty)
+        food.finish(success: true)
+        try await checklistTask.value
+        XCTAssertEqual(UIApplication.shared.applicationState, .background)
+        checklist.finish(success: true)
     }
 
     func testGemmaE2BStillRunsWhenModelIsInstalled() async throws {

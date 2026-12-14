@@ -807,11 +807,13 @@ final class DayCoordinator {
 
     // MARK: - Backup / restore
 
-    func prepareImprovementChecklist(now: Date = .now, refresh: Bool = false) async {
+    func prepareImprovementChecklist(now: Date = .now, refresh: Bool = false,
+                                     background: GenerationBackgroundTask? = nil) async {
         guard AppConfig.sharedDefaults.bool(forKey: AdvancedPreferences.checklistEnabled) else { return }
         do {
             let logs = try context.fetch(FetchDescriptor<DailyLog>())
-            await ImprovementChecklist.shared.ensure(logs: logs, settings: SharedStore.loadSettings(), now: now, refresh: refresh)
+            await ImprovementChecklist.shared.ensure(logs: logs, settings: SharedStore.loadSettings(), now: now,
+                                                     refresh: refresh, background: background)
         } catch {
             AppLogger.report(error, operation: "Read history for improvement checklist", logger: AppLogger.persistence)
         }

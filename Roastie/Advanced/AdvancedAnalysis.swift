@@ -44,13 +44,34 @@ struct AdvancedAnalysis: Sendable {
     }
 
     struct Change: Identifiable, Sendable {
+        struct Comparison: Sendable {
+            let reading: WearableDaySummary.Reading
+            let baseline: Double
+            let days: Int
+        }
+
         let vital: Vital
         let day: Date
         let higher: Bool
         let slots: Int
+        var readings: [Comparison] = []
         var id: String { "\(day.dayKey)-\(vital.rawValue)" }
+
         var description: String {
-            "\(vital.label) ran \(higher ? "higher" : "lower") than your recent readings at similar times across \(slots) recorded slots."
+            let direction = higher ? "higher" : "lower"
+            guard let first = readings.first, let last = readings.last else {
+                return "\(vital.label) ran \(direction) than your recent readings at similar times."
+            }
+            let time = Date.FormatStyle.dateTime.hour().minute()
+            let date = day.formatted(.dateTime.month(.abbreviated).day())
+            let matching = vital == .stress ? "matching parts of the day" : "matching half-hour windows"
+            return "\(vital.label) was \(direction) in \(slots) readings between \(first.reading.time.formatted(time)) and \(last.reading.time.formatted(time)) on \(date), compared with earlier readings in \(matching)."
+        }
+
+        func detail(for comparison: Comparison) -> String {
+            let time = comparison.reading.time.formatted(.dateTime.hour().minute())
+            let baseline = comparison.baseline.formatted(.number.precision(.fractionLength(0...1)))
+            return "\(time) · \(comparison.reading.value)\(vital.unit), usual \(baseline)\(vital.unit) across \(comparison.days) earlier days"
         }
     }
 
@@ -113,18 +134,21 @@ struct AdvancedAnalysis: Sendable {
         guard let wearable = day.wearable else { return [] }
         return Vital.allCases.compactMap { vital in
             let prior = baseline.compactMap(\.wearable).map { vital.readings($0) }
-            let shifts = vital.readings(wearable).compactMap { slot, reading -> Int? in
+            let shifts = vital.readings(wearable).compactMap { slot, reading -> Change.Comparison? in
                 let values = prior.compactMap { $0[slot] }.map { Double($0.value) }
                 guard values.count >= 5, let normal = median(values),
                       let spread = median(values.map { abs($0 - normal) }) else { return nil }
                 let shift = Double(reading.value) - normal
                 guard abs(shift) >= max(vital.minimumShift, 3 * spread) else { return nil }
-                return shift > 0 ? 1 : -1
+                return Change.Comparison(reading: reading, baseline: normal, days: values.count)
             }
-            let high = shifts.filter { $0 == 1 }.count
+            let high = shifts.filter { Double($0.reading.value) > $0.baseline }.count
             let low = shifts.count - high
             guard max(high, low) >= 2, high != low else { return nil }
-            return Change(vital: vital, day: day.date, higher: high > low, slots: max(high, low))
+            let higher = high > low
+            let findings = shifts.filter { (Double($0.reading.value) > $0.baseline) == higher }
+                .sorted { $0.reading.time < $1.reading.time }
+            return Change(vital: vital, day: day.date, higher: higher, slots: findings.count, readings: findings)
         }
     }
 

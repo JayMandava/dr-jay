@@ -198,7 +198,18 @@ struct ActivityMapDeepDiveView: View {
         .background(DrJayTheme.canvas.ignoresSafeArea())
         .navigationTitle("Advanced Analysis")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: attempt, generate)
+        .task(id: attempt) {
+            var worker: Task<Bool, Never>?
+            let background = GenerationBackgroundTask(title: "Advanced Analysis") { worker?.cancel() }
+            let run = Task { await generate(background: background) }
+            worker = run
+            let success = await withTaskCancellationHandler {
+                await run.value
+            } onCancel: {
+                run.cancel()
+            }
+            background.finish(success: success)
+        }
     }
 
     private func reportDetails(_ report: ActivityMapDeepDive) -> some View {
@@ -400,7 +411,7 @@ struct ActivityMapDeepDiveView: View {
         }
     }
 
-    private func generate() async {
+    private func generate(background: GenerationBackgroundTask) async -> Bool {
         report = nil
         actions = []
         analysis = nil
@@ -416,7 +427,7 @@ struct ActivityMapDeepDiveView: View {
                     || !(log.surroundingsFoodIdeas ?? []).isEmpty
             }) else {
                 message = "Log a goal or sync readings to build your report."
-                return
+                return false
             }
 
             reportDate = now
@@ -429,17 +440,23 @@ struct ActivityMapDeepDiveView: View {
                 throw ActivityMapDeepDive.ReportError.unavailable
             }
             let facts = ActivityMapDeepDive.facts(logs: logs, settings: settings, analysis: input, now: now)
+            background.preparedInput()
             let result = try await ActivityMapDeepDive.generate(facts: facts, provider: provider)
             try Task.checkCancellation()
             actions = priorities(result, analysis: input)
             if let first = actions.first { selectedGoal = first.goal }
             report = result
+            return true
         } catch {
-            guard !Task.isCancelled else { return }
+            if Task.isCancelled {
+                message = "The analysis was interrupted. Try again."
+                return false
+            }
             AppLogger.report(error, operation: "Generate Activity Map deep dive", logger: AppLogger.health)
             message = (error as? ActivityMapDeepDive.ReportError)?.errorDescription
                 ?? (error as? LocalModelRunError)?.errorDescription
                 ?? "Couldn’t complete the report with the selected Insights model."
+            return false
         }
     }
 }

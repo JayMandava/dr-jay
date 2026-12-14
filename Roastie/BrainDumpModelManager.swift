@@ -554,15 +554,39 @@ actor GemmaBrainDumpService {
     static let shared = GemmaBrainDumpService()
 
     private var requestInProgress = false
+    private var waitingRequests: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
 
     private func acquireRuntime() async throws {
-        let deadline = ContinuousClock.now + .seconds(20)
-        while requestInProgress {
-            guard ContinuousClock.now < deadline else { throw LocalModelRunError.busy }
-            try await Task.sleep(for: .milliseconds(100))
-        }
         try Task.checkCancellation()
-        requestInProgress = true
+        guard requestInProgress else {
+            requestInProgress = true
+            return
+        }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                waitingRequests.append((id, continuation))
+            }
+        } onCancel: {
+            Task { await self.cancelWaitingRequest(id) }
+        }
+        if Task.isCancelled {
+            releaseRuntime()
+            throw CancellationError()
+        }
+    }
+
+    private func cancelWaitingRequest(_ id: UUID) {
+        guard let index = waitingRequests.firstIndex(where: { $0.id == id }) else { return }
+        waitingRequests.remove(at: index).continuation.resume(throwing: CancellationError())
+    }
+
+    private func releaseRuntime() {
+        if waitingRequests.isEmpty {
+            requestInProgress = false
+        } else {
+            waitingRequests.removeFirst().continuation.resume()
+        }
     }
 
     private var loadedEngine: (engine: Engine, config: EngineConfig)?
@@ -646,7 +670,7 @@ actor GemmaBrainDumpService {
 
     func respond(to turns: [BrainDumpConversationTurn], instructions: String, provider: BrainDumpModelProvider) async throws -> String {
         try await acquireRuntime()
-        defer { requestInProgress = false }
+        defer { releaseRuntime() }
         guard let artifact = provider.artifact else { throw CancellationError() }
         let engine = try await loadEngine(artifact: artifact, needsVision: false)
 
@@ -679,14 +703,14 @@ actor GemmaBrainDumpService {
 
     func prepareFoodPhotos(artifact: BrainDumpModelArtifact, useMetal: Bool) async throws {
         try await acquireRuntime()
-        defer { requestInProgress = false }
+        defer { releaseRuntime() }
         _ = try await photoEngine(artifact: artifact, useMetal: useMetal)
     }
 
     func interpretActivityMap(_ prompt: String, instructions: String, provider: BrainDumpModelProvider,
                               thinking: Bool? = nil, maxOutputTokens: Int = 384) async throws -> String {
         try await acquireRuntime()
-        defer { requestInProgress = false }
+        defer { releaseRuntime() }
         guard let artifact = provider.artifact else { throw CancellationError() }
         let engine = try await loadEngine(artifact: artifact, needsVision: false)
         try Task.checkCancellation()
@@ -779,7 +803,7 @@ actor GemmaBrainDumpService {
     func describeFoodPhoto(_ image: Data, instructions: String, artifact: BrainDumpModelArtifact,
                            useMetal: Bool) async throws -> (text: String, metal: Bool) {
         try await acquireRuntime()
-        defer { requestInProgress = false }
+        defer { releaseRuntime() }
         if useMetal, !unavailablePhotoMetal.contains(artifact) {
             do {
                 return (try await sendPhoto(image, instructions: instructions, artifact: artifact, metal: true), true)
@@ -880,11 +904,10 @@ enum ModelJSON {
 }
 
 enum LocalModelRunError: LocalizedError {
-    case busy, loadingTooLong, timedOut, emptyResponse
+    case loadingTooLong, timedOut, emptyResponse
 
     var errorDescription: String? {
         switch self {
-        case .busy: "The on-device model is still working on another request."
         case .loadingTooLong: "The on-device model is taking too long to load."
         case .timedOut: "MedGemma took too long to respond."
         case .emptyResponse: "MedGemma didn’t return a response."

@@ -22,8 +22,7 @@ final class FoodIdeasSession {
     private(set) var status: String?
     @ObservationIgnored private var jobID: UUID?
     @ObservationIgnored private var generation: Task<Void, Never>?
-    @ObservationIgnored private var timeout: Task<Void, Never>?
-    @ObservationIgnored private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    @ObservationIgnored private var backgroundTask: GenerationBackgroundTask?
 
     private init() {
         if let data = try? Data(contentsOf: Self.file),
@@ -66,14 +65,8 @@ final class FoodIdeasSession {
         status = nil
         if enabled { weather.refresh() }
 
-        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Food Ideas") { [weak self] in
-            Task { @MainActor in
-                self?.interrupt(id, message: "Food Ideas paused. Tap to try again.")
-            }
-        }
-        timeout = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(90)) } catch { return }
-            self?.interrupt(id, message: "Food Ideas took too long. Tap to try again.")
+        backgroundTask = GenerationBackgroundTask(title: "Food Ideas") { [weak self] in
+            self?.interrupt(id, message: "Food Ideas was interrupted. Tap to try again.")
         }
         generation = Task { [weak self] in
             guard let self else { return }
@@ -89,6 +82,7 @@ final class FoodIdeasSession {
                                                weather: enabled ? weather.snapshot : nil,
                                                learning: profile.guidance(for: .foodIdeas))
                 try Task.checkCancellation()
+                backgroundTask?.preparedInput()
                 let ideas = try await FoodIdea.generate(context: context, provider: provider)
                 try Task.checkCancellation()
                 guard jobID == id else { return }
@@ -100,6 +94,7 @@ final class FoodIdeasSession {
                     .init(surface: .foodIdeas, window: now.dayKey, action: $0.meal, goal: nil)
                 }
                 store(Result(day: now.dayKey, usesLocation: enabled, ideas: ranked, isUnread: true))
+                backgroundTask?.finish(success: true)
                 isGenerating = false
                 await NotificationManager.recordSurroundingsIdeasGenerated()
             } catch is CancellationError {
@@ -139,13 +134,9 @@ final class FoodIdeasSession {
         guard jobID == id else { return }
         jobID = nil
         generation = nil
-        timeout?.cancel()
-        timeout = nil
         isGenerating = false
-        if backgroundTask != .invalid {
-            UIApplication.shared.endBackgroundTask(backgroundTask)
-            backgroundTask = .invalid
-        }
+        backgroundTask?.finish(success: false)
+        backgroundTask = nil
     }
 
     private func store(_ result: Result) {

@@ -54,7 +54,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Daily score")
                 } footer: {
-                    SettingsFootnote("Missing sleep or food rebalances the remaining weights. Steps and exercise always count towards Movement.")
+                    JustifiedParagraph("Missing sleep or food rebalances the remaining weights. Steps and exercise always count towards Movement.")
                 }
 
                 Section {
@@ -74,7 +74,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Roasts & Food")
                 } footer: {
-                    SettingsFootnote("Food always contributes when assessed. Food Memories keeps your corrections on this device.")
+                    JustifiedParagraph("Food always contributes when assessed. Food Memories keeps your corrections on this device.")
                 }
 
                 Section {
@@ -91,7 +91,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Check-in times")
                 } footer: {
-                    SettingsFootnote("Night checks cover water and recorded movement progress. Your daily report is scheduled for 10 p.m.")
+                    JustifiedParagraph("Night checks cover water and recorded movement progress. Your daily report is scheduled for 10 p.m.")
                 }
 
                 Section("Health & Wearables") {
@@ -155,7 +155,7 @@ struct SettingsView: View {
                 } header: {
                     Text("On-device Models")
                 } footer: {
-                    SettingsFootnote("The selected model is used for photo recognition, Brain Dump, and the Daily Report. Photos fall back to CPU if Metal is unavailable.")
+                    JustifiedParagraph("The selected model is used for photo recognition, Brain Dump, and the Daily Report. Photos fall back to CPU if Metal is unavailable.")
                 }
 
                 Section {
@@ -180,7 +180,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Advanced Analysis")
                 } footer: {
-                    SettingsFootnote("Insights and Checklist default to your On-device Model selection. The Insights model powers Activity Map and Food Ideas. The checklist runs from noon to noon.")
+                    JustifiedParagraph("Insights and Checklist default to your On-device Model selection. The Insights model powers Activity Map and Food Ideas. The checklist runs from noon to noon.")
                 }
 
                 Section {
@@ -223,7 +223,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Report & Streaks")
                 } footer: {
-                    SettingsFootnote("The Daily Report scores sleep, water, food, steps, and exercise using your selected profile.\n\nYour streak counts consecutive days with 6–9 hours of sleep and your water goal met.")
+                    JustifiedParagraph("The Daily Report scores sleep, water, food, steps, and exercise using your selected profile.\n\nYour streak counts consecutive days with 6–9 hours of sleep and your water goal met.")
                 }
 
                 Section {
@@ -275,7 +275,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Data")
                 } footer: {
-                    SettingsFootnote(AppConfig.provisioningExpiryDate == nil
+                    JustifiedParagraph(AppConfig.provisioningExpiryDate == nil
                          ? "Export a JSON backup to keep a separate copy of your history, exercise logs, and learned food corrections. Keep exported files somewhere private."
                          : "Development-signed installs expire. Export a backup before reinstalling to keep your history, exercise logs, and learned food corrections.")
                 }
@@ -303,7 +303,7 @@ struct SettingsView: View {
                     .disabled(isResetting)
                     if let resetError { Text(resetError).foregroundStyle(.red) }
                 } footer: {
-                    SettingsFootnote("Erases all logged history, including exercise and Presence notes, learned food corrections, streaks, and settings, and starts onboarding over. This can't be undone.")
+                    JustifiedParagraph("Erases all logged history, including exercise and Presence notes, learned food corrections, streaks, and settings, and starts onboarding over. This can't be undone.")
                 }
             }
             .scrollContentBackground(.hidden)
@@ -503,7 +503,7 @@ struct SettingsView: View {
                         }
                     }
                 }
-                SettingsFootnote("Google recommends a device with at least 12 GB of memory.")
+                JustifiedParagraph("Google recommends a device with at least 12 GB of memory.")
             } else {
                 Button {
                     download.download()
@@ -602,7 +602,7 @@ private struct ThemePickerView: View {
                     .accessibilityAddTraits(selection == theme ? .isSelected : [])
                 }
             } footer: {
-                SettingsFootnote("Inspired by Pantone colors.")
+                JustifiedParagraph("Inspired by Pantone colors.")
             }
         }
         .scrollContentBackground(.hidden)
@@ -644,12 +644,16 @@ private struct ActivityShareSheet: UIViewControllerRepresentable {
 
 /// UIKit supplies paragraph justification, which SwiftUI Text does not expose.
 /// The final line keeps its natural alignment rather than stretching short text.
-private struct SettingsFootnote: UIViewRepresentable {
+struct JustifiedParagraph: UIViewRepresentable {
     let text: String
-    @ScaledMetric(relativeTo: .footnote) private var fontSize: CGFloat = 13
+    private let color: UIColor
+    @ScaledMetric private var fontSize: CGFloat
 
-    init(_ text: String) {
+    init(_ text: String, size: CGFloat = 13, relativeTo: Font.TextStyle = .footnote,
+         color: UIColor = .secondaryLabel) {
         self.text = text
+        self.color = color
+        _fontSize = ScaledMetric(wrappedValue: size, relativeTo: relativeTo)
     }
 
     func makeUIView(context: Context) -> UILabel {
@@ -657,7 +661,6 @@ private struct SettingsFootnote: UIViewRepresentable {
         label.numberOfLines = 0
         label.lineBreakMode = .byWordWrapping
         label.textAlignment = .justified
-        label.textColor = .secondaryLabel
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.isAccessibilityElement = true
         label.accessibilityTraits = .staticText
@@ -666,6 +669,7 @@ private struct SettingsFootnote: UIViewRepresentable {
 
     func updateUIView(_ label: UILabel, context: Context) {
         label.text = text
+        label.textColor = color
         // SwiftUI scales this metric, including environment overrides used in previews.
         label.font = .systemFont(
             ofSize: fontSize,

@@ -10,6 +10,7 @@ enum AdvancedPreferences {
     static let checklistModel = "advanced.checklistModel"
     static let checklistEnabled = "advanced.checklistEnabled"
     static let checklistRefreshUsage = "advanced.successfulChecklistRefreshUsage"
+    static let wearablePlaceNotes = "advanced.wearablePlaceNotes"
     static let patternNotifications = "advanced.patternNotifications"
     static let lastPatternNotification = "advanced.lastPatternNotification"
 
@@ -25,7 +26,7 @@ enum AdvancedPreferences {
     }
 
     static func reset() {
-        for key in [insightsModel, checklistModel, checklistEnabled, checklistRefreshUsage, patternNotifications, lastPatternNotification] {
+        for key in [insightsModel, checklistModel, checklistEnabled, checklistRefreshUsage, patternNotifications, lastPatternNotification, wearablePlaceNotes] {
             AppConfig.sharedDefaults.removeObject(forKey: key)
         }
     }
@@ -143,6 +144,7 @@ final class ImprovementChecklist {
     private(set) var failures: [String: String] = [:]
     private(set) var refreshUsage: RefreshUsage
     @ObservationIgnored private var revision = UUID()
+    @ObservationIgnored private var manualRefresh: Task<Void, Never>?
 
     private static var file: URL {
         URL.applicationSupportDirectory.appending(path: "ImprovementChecklist", directoryHint: .isDirectory)
@@ -162,7 +164,25 @@ final class ImprovementChecklist {
         return calendar.date(byAdding: .day, value: -1, to: noon) ?? noon
     }
 
-    func ensure(logs: [DailyLog], settings: AppSettings, now: Date, refresh: Bool = false) async {
+    func requestRefresh(now: Date) {
+        let key = Self.start(for: now).dayKey
+        guard manualRefresh == nil, !generating.contains(key),
+              refreshUsage.remaining(on: now.dayKey) > 0 else { return }
+        let remaining = refreshUsage.remaining(on: now.dayKey)
+        let background = GenerationBackgroundTask(title: "Improvement Checklist") { [weak self] in
+            guard let self else { return }
+            manualRefresh?.cancel()
+            failures[key] = "The checklist refresh was interrupted. Tap Refresh to try again."
+        }
+        manualRefresh = Task {
+            defer { manualRefresh = nil }
+            await DayCoordinator.shared.prepareImprovementChecklist(now: now, refresh: true, background: background)
+            background.finish(success: refreshUsage.remaining(on: now.dayKey) < remaining)
+        }
+    }
+
+    func ensure(logs: [DailyLog], settings: AppSettings, now: Date, refresh: Bool = false,
+                background: GenerationBackgroundTask? = nil) async {
         let start = Self.start(for: now)
         let key = start.dayKey
         guard (refresh || windows[key]?.contractVersion != ChecklistPlan.version),
@@ -191,6 +211,7 @@ final class ImprovementChecklist {
             failures[key] = "No new actions fit this checklist window yet."
             return
         }
+        background?.preparedInput()
         do {
             let selection = try await Self.choose(goals: plan.goals, catalog: plan.catalog,
                                                   context: plan.context, provider: provider)
@@ -287,6 +308,7 @@ final class ImprovementChecklist {
     }
 
     func clear() {
+        manualRefresh?.cancel()
         revision = UUID()
         windows = [:]
         failures = [:]

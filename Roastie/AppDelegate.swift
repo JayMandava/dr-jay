@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             self.handleImprovementRefresh(task: task)
         }
 
+        GenerationBackgroundTask.register()
         return true
     }
 

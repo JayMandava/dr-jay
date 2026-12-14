@@ -61,8 +61,17 @@ final class ActivityMapSession {
         let now = Date.now
         status = nil
         isGenerating = true
+        let background = GenerationBackgroundTask(title: "Activity Map") { [weak self] in
+            guard let self else { return }
+            generation?.cancel()
+            generation = nil
+            isGenerating = false
+            status = "The map generation was interrupted. Try again."
+        }
         generation = Task {
+            var completed = false
             defer {
+                background.finish(success: completed)
                 if !Task.isCancelled {
                     isGenerating = false
                     generation = nil
@@ -79,12 +88,14 @@ final class ActivityMapSession {
             }
             let points = await Task.detached(priority: .userInitiated) { ActivityMap.project(samples) }.value
             guard !Task.isCancelled else { return }
+            background.preparedInput()
             let note = await Self.interpret(points: points, provider: selected)
             guard !Task.isCancelled else { return }
             let map = ActivityMap(points: points, generatedAt: .now, note: note)
             do {
                 try Self.save(map)
                 saved = map
+                completed = true
             } catch {
                 AppLogger.report(error, operation: "Save Activity Map", logger: AppLogger.persistence)
                 status = "The new map couldn’t be saved. Please try again."

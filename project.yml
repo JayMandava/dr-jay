@@ -60,6 +60,7 @@ targets:
         BGTaskSchedulerPermittedIdentifiers:
           - dev.jeyanth.roastie.dailyrefresh
           - dev.jeyanth.roastie.improvement
+          - dev.jeyanth.roastie.generation
     entitlements:
       path: Roastie/Roastie.entitlements
       properties:
