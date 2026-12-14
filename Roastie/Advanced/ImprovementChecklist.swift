@@ -1,4 +1,5 @@
 import Foundation
+import LiteRTLM
 import Observation
 #if canImport(FoundationModels)
 import FoundationModels
@@ -14,15 +15,25 @@ enum AdvancedPreferences {
     static let patternNotifications = "advanced.patternNotifications"
     static let lastPatternNotification = "advanced.lastPatternNotification"
 
-    static func provider(for key: String) -> BrainDumpModelProvider? {
-        let models = BrainDumpModelManager.shared
-        let available = models.availableProviders
-        if let stored = AppConfig.sharedDefaults.string(forKey: key),
-           let override = BrainDumpModelProvider(rawValue: stored),
-           available.contains(override) {
-            return override
+    static var availableProviders: [BrainDumpModelProvider] {
+        BrainDumpModelManager.shared.availableProviders.filter { provider in
+            #if canImport(FoundationModels)
+            provider != .apple || SystemLanguageModel.default.isAvailable
+            #else
+            provider != .apple
+            #endif
         }
-        return available.contains(models.selectedProvider) ? models.selectedProvider : nil
+    }
+
+    static func provider(for key: String) -> BrainDumpModelProvider? {
+        resolveProvider(AppConfig.sharedDefaults.string(forKey: key) ?? "",
+                        default: BrainDumpModelManager.shared.selectedProvider, available: availableProviders)
+    }
+
+    static func resolveProvider(_ stored: String, default fallback: BrainDumpModelProvider,
+                                available: [BrainDumpModelProvider]) -> BrainDumpModelProvider? {
+        let selected = stored.isEmpty ? fallback : BrainDumpModelProvider(rawValue: stored)
+        return selected.flatMap { available.contains($0) ? $0 : nil }
     }
 
     static func reset() {
@@ -35,7 +46,8 @@ enum AdvancedPreferences {
 enum AdvancedModel {
     static func rank(_ ids: [String], context: String, provider: BrainDumpModelProvider,
                      selectionRule: String = "Rank the supplied IDs by relevance.", thinking: Bool? = nil,
-                     maxOutputTokens: Int = 384) async throws -> [String] {
+                     maxOutputTokens: Int = 384, recoverPartialOnTimeout: Bool = false,
+                     constrainChecklistOutput: Bool = false) async throws -> [String] {
         let contract = GenerationContract.ranking(rule: selectionRule, maximumResponseTokens: maxOutputTokens)
         let prompt = "Available IDs: \(ids.joined(separator: ", ")).\n\(context)"
         if provider == .apple {
@@ -52,30 +64,52 @@ enum AdvancedModel {
         }
         let reply = try await GemmaBrainDumpService.shared.interpretActivityMap(
             prompt, instructions: contract.textModelInstructions, provider: provider,
-            thinking: thinking, maxOutputTokens: contract.maximumResponseTokens
+            thinking: thinking, maxOutputTokens: contract.maximumResponseTokens,
+            recoverPartialOnTimeout: recoverPartialOnTimeout,
+            responsePattern: constrainChecklistOutput ? checklistPattern(ids) : nil
         )
         return decodeRanking(reply, allowed: ids)
     }
 
+    static func checklistPattern(_ ids: [String]) -> String? {
+        guard !ids.isEmpty, ids.allSatisfy({ $0.wholeMatch(of: /A[1-9][0-9]*/) != nil }) else { return nil }
+        let options = ids.map { "\"\($0)\"" }.joined(separator: "|")
+        let choice = "(\(options))"
+        let whitespace = #"[ \t\n]*"#
+        return #"\["# + whitespace + choice
+            + "(\(whitespace),\(whitespace)\(choice)){0,\(min(ids.count, ChecklistPlan.maximumItems) - 1)}"
+            + whitespace + #"]"#
+    }
+
     static func decodeRanking(_ reply: String, allowed: [String]) -> [String] {
-        if let array = ModelJSON.firstArray(in: reply),
-           let decoded = try? JSONDecoder().decode([String].self, from: array) {
-            return validatedRanking(decoded, allowed: allowed)
+        for array in ModelJSON.values(in: reply, opening: "[", closing: "]") {
+            guard let decoded = try? JSONDecoder().decode([String].self, from: array) else { continue }
+            let ranked = validatedRanking(decoded, allowed: allowed)
+            if !ranked.isEmpty { return ranked }
         }
         // Checklist aliases may arrive as a plain list or Markdown ranking.
         func isAlias(_ id: String) -> Bool {
             id.first == "A" && !id.dropFirst().isEmpty && id.dropFirst().allSatisfy(\.isNumber)
         }
         guard allowed.allSatisfy(isAlias) else { return [] }
-        let tokens = reply.split { $0.isWhitespace || $0 == "," }.map(String.init)
+        let tokens = reply.split { $0.isWhitespace || $0 == "," }.map {
+            String($0).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+        }
         if tokens.allSatisfy(isAlias) { return validatedRanking(tokens, allowed: allowed) }
 
         let lines = reply.split(whereSeparator: \.isNewline)
         let ranked = lines.compactMap { line -> String? in
-            guard let entry = line.firstMatch(of: /^\s*[0-9]+[.)]\s+\*{0,2}(A[0-9]+)\b/) else { return nil }
+            guard let entry = line.firstMatch(of: /^\s*(?:[0-9]+[.)]|[-*•])\s+[*`"]{0,3}(A[0-9]+)\b/) else { return nil }
             return String(entry.1)
         }
-        return validatedRanking(ranked, allowed: allowed)
+        if !ranked.isEmpty { return validatedRanking(ranked, allowed: allowed) }
+
+        // Recover complete string values from a JSON array cut off at the token limit.
+        let trimmed = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("["), !trimmed.contains("]") else { return [] }
+        guard let prefix = trimmed.firstMatch(of: /^\[\s*"A[0-9]+"(?:\s*,\s*"A[0-9]+")*/) else { return [] }
+        let partial = prefix.0.matches(of: /"(A[0-9]+)"/).map { String($0.1) }
+        return validatedRanking(partial, allowed: allowed)
     }
 
     private static func validatedRanking(_ ranking: [String], allowed: [String]) -> [String] {
@@ -218,6 +252,10 @@ final class ImprovementChecklist {
             guard !Task.isCancelled, revision == generation,
                   AppConfig.sharedDefaults.bool(forKey: AdvancedPreferences.checklistEnabled),
                   Self.start(for: .now).dayKey == key else { return }
+            guard AdvancedPreferences.provider(for: AdvancedPreferences.checklistModel) == provider else {
+                failures[key] = "Checklist model changed. Tap Refresh to use the new model."
+                return
+            }
             guard let selection else {
                 failures[key] = "The selected model didn’t return usable checklist actions. Try refreshing again."
                 return
@@ -255,7 +293,7 @@ final class ImprovementChecklist {
             if !Task.isCancelled, revision == generation {
                 failures[key] = (error as? LocalModelRunError)?.errorDescription
                     ?? "Couldn’t run the selected model. Try again or choose another model in Settings."
-                AppLogger.report(error, operation: "Rank improvement actions (v\(ChecklistPlan.version))", logger: AppLogger.health)
+                AppLogger.report(error, operation: "Rank improvement actions (v\(ChecklistPlan.version)) with \(provider.rawValue)", logger: AppLogger.health)
             }
         }
     }
@@ -263,17 +301,41 @@ final class ImprovementChecklist {
     static func choose(goals: [ActivityMapGoal], catalog: [Item], context: String,
                        provider: BrainDumpModelProvider) async throws -> [Item]? {
         let numbered = catalog.enumerated().map { index, item in ("A\(index + 1)", item) }
+        var describedGoals: Set<ActivityMapGoal> = []
         let lines = numbered.map { alias, item in
-            ["\(alias) (\(item.goal.title)): \(item.action)", item.evidence.map { "Recorded: \($0)" }]
+            let recorded = describedGoals.insert(item.goal).inserted ? item.evidence : nil
+            return ["\(alias) (\(item.goal.title)): \(item.action)", recorded]
                 .compactMap { $0 }.joined(separator: " ")
         }
-        let prompt = ([context, "Proposed actions:"] + lines + ["Return the ranked IDs only."]).joined(separator: "\n")
-        let ranking = try await AdvancedModel.rank(
-            numbered.map(\.0), context: prompt, provider: provider,
-            selectionRule: ChecklistPlan.rankingRule, thinking: false, maxOutputTokens: 160
-        )
+        let prompt = ([context, "Proposed actions:"] + lines + [#"Reply like ["A1"]."#]).joined(separator: "\n")
+        let ids = numbered.map(\.0)
         let aliases = Dictionary(uniqueKeysWithValues: numbered.map { ($0.0, $0.1.id) })
-        return completeSelection(ranking.compactMap { aliases[$0] }, for: goals, catalog: catalog)
+        let ranking: [String]
+        do {
+            ranking = try await AdvancedModel.rank(
+                ids, context: prompt, provider: provider,
+                selectionRule: ChecklistPlan.rankingRule, thinking: false, maxOutputTokens: 48,
+                recoverPartialOnTimeout: true, constrainChecklistOutput: true
+            )
+        } catch LocalModelRunError.emptyResponse {
+            ranking = []
+        } catch LocalModelRunError.timedOut {
+            ranking = []
+        } catch let error as LiteRTLMError {
+            try Task.checkCancellation()
+            AppLogger.report(error, operation: "Constrain checklist ranking with \(provider.rawValue)", logger: AppLogger.health)
+            ranking = []
+        }
+        if !ranking.isEmpty { return completeSelection(ranking.compactMap { aliases[$0] }, for: goals, catalog: catalog) }
+
+        try Task.checkCancellation()
+        let brief = ([context.components(separatedBy: "\n").first ?? ""] + lines).joined(separator: "\n")
+        let retry = try await AdvancedModel.rank(
+            ids, context: brief, provider: provider,
+            selectionRule: "Select up to three useful checklist actions. Output IDs only.",
+            thinking: false, maxOutputTokens: 64, recoverPartialOnTimeout: true
+        )
+        return completeSelection(retry.compactMap { aliases[$0] }, for: goals, catalog: catalog)
     }
 
     static func completeSelection(_ selected: [String], for goals: [ActivityMapGoal], catalog: [Item]) -> [Item]? {

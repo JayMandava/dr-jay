@@ -2,8 +2,9 @@ import CryptoKit
 import Foundation
 import LiteRTLM
 import Observation
+import Synchronization
 
-enum BrainDumpModelProvider: String, CaseIterable, Identifiable, Sendable {
+enum BrainDumpModelProvider: String, CaseIterable, Codable, Identifiable, Sendable {
     case apple
     case gemma
     case gemmaE4B
@@ -708,7 +709,9 @@ actor GemmaBrainDumpService {
     }
 
     func interpretActivityMap(_ prompt: String, instructions: String, provider: BrainDumpModelProvider,
-                              thinking: Bool? = nil, maxOutputTokens: Int = 384) async throws -> String {
+                              thinking: Bool? = nil, maxOutputTokens: Int = 384,
+                              recoverPartialOnTimeout: Bool = false,
+                              responsePattern: String? = nil) async throws -> String {
         try await acquireRuntime()
         defer { releaseRuntime() }
         guard let artifact = provider.artifact else { throw CancellationError() }
@@ -722,16 +725,20 @@ actor GemmaBrainDumpService {
             samplerConfig: try SamplerConfig(topK: 20, topP: 0.9, temperature: 0.25, seed: 19),
             thinkingConfig: ThinkingConfig(enableThinking: usesThinking, thinkingTokenBudget: 256),
             automaticToolCalling: false,
+            enableResponseFormat: responsePattern != nil,
             chatTemplate: directMedGemma ? Self.medGemmaDirectAnswerTemplate : nil
         ))
         if provider == .medGemma {
             return try await Self.runMedGemma(directMedGemma ? Self.escapeMedGemmaText(prompt) : prompt,
                                               conversation: conversation, thinking: usesThinking,
-                                              maxOutputTokens: maxOutputTokens)
+                                              maxOutputTokens: maxOutputTokens,
+                                              recoverPartialOnTimeout: recoverPartialOnTimeout,
+                                              responsePattern: responsePattern)
         }
         let reply = try await conversation.sendMessage(
             Message(prompt), maxOutputTokens: maxOutputTokens,
-            thinkingConfig: ThinkingConfig(enableThinking: usesThinking, thinkingTokenBudget: 256)
+            thinkingConfig: ThinkingConfig(enableThinking: usesThinking, thinkingTokenBudget: 256),
+            responseFormat: responsePattern.map(ResponseFormat.regex(pattern:))
         )
         return reply.toString
     }
@@ -763,21 +770,24 @@ actor GemmaBrainDumpService {
     }
 
     private static func runMedGemma(_ prompt: String, conversation: Conversation,
-                                    thinking: Bool, maxOutputTokens: Int) async throws -> String {
+                                    thinking: Bool, maxOutputTokens: Int,
+                                    recoverPartialOnTimeout: Bool, responsePattern: String?) async throws -> String {
+        let partial = Mutex("")
         do {
             return try await withThrowingTaskGroup(of: String.self) { group in
                 group.addTask {
-                    let chunks = await conversation.sendMessageStream(
+                    let chunks = conversation.sendMessageStream(
                         Message(prompt), extraContext: ["enable_thinking": thinking], maxOutputTokens: maxOutputTokens,
-                        thinkingConfig: ThinkingConfig(enableThinking: thinking, thinkingTokenBudget: thinking ? 256 : 0)
+                        thinkingConfig: ThinkingConfig(enableThinking: thinking, thinkingTokenBudget: thinking ? 256 : 0),
+                        responseFormat: responsePattern.map(ResponseFormat.regex(pattern:))
                     )
-                    var text = ""
                     var sawReasoning = false
                     for try await chunk in chunks {
-                        text += chunk.toString
+                        partial.withLock { $0 += chunk.toString }
                         sawReasoning = sawReasoning || chunk.channels["thought"] != nil
                     }
                     try Task.checkCancellation()
+                    let text = partial.withLock { $0 }
                     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                         AppLogger.health.notice("MedGemma ended without a final answer. Reasoning channel seen: \(sawReasoning)")
                         throw LocalModelRunError.emptyResponse
@@ -793,9 +803,13 @@ actor GemmaBrainDumpService {
                 return result
             }
         } catch {
-            // Stream cancellation ends Swift's iterator. The native job also
-            // needs an explicit stop before another request can use the engine.
-            try? await conversation.cancel()
+            // Stop native decoding before releasing the shared runtime.
+            try? conversation.cancel()
+            try Task.checkCancellation()
+            if recoverPartialOnTimeout, case LocalModelRunError.timedOut = error {
+                let text = partial.withLock { $0 }
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return text }
+            }
             throw error
         }
     }
@@ -873,12 +887,31 @@ enum ModelJSON {
         firstValue(in: response, opening: "[", closing: "]")
     }
 
+    static func values(in response: String, opening: Character, closing: Character) -> [Data] {
+        var values: [Data] = []
+        var rest = response[...]
+        while let start = rest.firstIndex(of: opening) {
+            if let end = endOfValue(in: rest[start...], opening: opening, closing: closing) {
+                values.append(Data(rest[start...end].utf8))
+                rest = rest[rest.index(after: end)...]
+            } else {
+                break
+            }
+        }
+        return values
+    }
+
     private static func firstValue(in response: String, opening: Character, closing: Character) -> Data? {
-        guard let start = response.firstIndex(of: opening) else { return nil }
+        guard let start = response.firstIndex(of: opening),
+              let end = endOfValue(in: response[start...], opening: opening, closing: closing) else { return nil }
+        return Data(response[start...end].utf8)
+    }
+
+    private static func endOfValue(in response: Substring, opening: Character, closing: Character) -> String.Index? {
         var depth = 0
         var quoted = false
         var escaped = false
-        for index in response.indices[start...] {
+        for index in response.indices {
             let character = response[index]
             if quoted {
                 if escaped {
@@ -895,7 +928,7 @@ enum ModelJSON {
             case opening: depth += 1
             case closing:
                 depth -= 1
-                if depth == 0 { return Data(response[start...index].utf8) }
+                if depth == 0 { return index }
             default: break
             }
         }

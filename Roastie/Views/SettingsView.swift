@@ -432,17 +432,16 @@ struct SettingsView: View {
 
     @ViewBuilder
     private func advancedModelPicker(_ title: String, selection: Binding<String>) -> some View {
-        let available = brainDumpModels.availableProviders
-        let current = Binding<BrainDumpModelProvider>(
-            get: {
-                let override = BrainDumpModelProvider(rawValue: selection.wrappedValue)
-                return override.flatMap { available.contains($0) ? $0 : nil } ?? brainDumpModels.selectedProvider
-            },
-            set: { selection.wrappedValue = $0 == brainDumpModels.selectedProvider ? "" : $0.rawValue }
-        )
-        Picker(title, selection: current) {
+        let available = AdvancedPreferences.availableProviders
+        Picker(title, selection: selection) {
+            Text("Use on-device selection").tag("")
             ForEach(available) { provider in
-                Text(provider.label).tag(provider)
+                Text(provider.label).tag(provider.rawValue)
+            }
+            if !selection.wrappedValue.isEmpty,
+               !available.contains(where: { $0.rawValue == selection.wrappedValue }) {
+                let label = BrainDumpModelProvider(rawValue: selection.wrappedValue)?.label ?? "Selected model"
+                Text("\(label) · Unavailable").tag(selection.wrappedValue)
             }
         }
     }

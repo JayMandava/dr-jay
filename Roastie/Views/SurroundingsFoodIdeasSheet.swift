@@ -13,6 +13,11 @@ final class FoodIdeasSession {
         let usesLocation: Bool
         let ideas: [FoodIdea]
         var isUnread: Bool? = nil
+        var provider: BrainDumpModelProvider? = nil
+
+        func matches(day: String, usesLocation: Bool, provider: BrainDumpModelProvider) -> Bool {
+            self.day == day && self.usesLocation == usesLocation && self.provider == provider
+        }
     }
 
     private var saved: Result?
@@ -21,6 +26,7 @@ final class FoodIdeasSession {
     var hasUnread: Bool { saved?.isUnread == true }
     private(set) var status: String?
     @ObservationIgnored private var jobID: UUID?
+    @ObservationIgnored private var activeProvider: BrainDumpModelProvider?
     @ObservationIgnored private var generation: Task<Void, Never>?
     @ObservationIgnored private var backgroundTask: GenerationBackgroundTask?
 
@@ -33,7 +39,8 @@ final class FoodIdeasSession {
     }
 
     func ideas(forLocation enabled: Bool, now: Date = .now) -> [FoodIdea]? {
-        guard let saved, saved.day == now.dayKey, saved.usesLocation == enabled else { return nil }
+        guard let provider = AdvancedPreferences.provider(for: AdvancedPreferences.insightsModel),
+              let saved, saved.matches(day: now.dayKey, usesLocation: enabled, provider: provider) else { return nil }
         return saved.ideas
     }
 
@@ -51,11 +58,16 @@ final class FoodIdeasSession {
     }
 
     func start(logs: [DailyLog], settings: AppSettings, weather: SurroundingsWeatherService) {
-        guard jobID == nil else { return }
         guard let provider = AdvancedPreferences.provider(for: AdvancedPreferences.insightsModel) else {
-            status = "Choose an available Insights model in Settings."
+            if let jobID { interrupt(jobID, message: nil) }
+            status = "The selected Insights model is unavailable. Check Settings."
             return
         }
+        if let jobID {
+            guard activeProvider != provider else { return }
+            interrupt(jobID, message: nil)
+        }
+        activeProvider = provider
         let enabled = settings.surroundingsAwarenessEnabled
         let now = Date.now
         let id = UUID()
@@ -85,7 +97,8 @@ final class FoodIdeasSession {
                 backgroundTask?.preparedInput()
                 let ideas = try await FoodIdea.generate(context: context, provider: provider)
                 try Task.checkCancellation()
-                guard jobID == id else { return }
+                guard jobID == id,
+                      AdvancedPreferences.provider(for: AdvancedPreferences.insightsModel) == provider else { return }
                 guard now.dayKey == Date.now.dayKey else {
                     status = "It’s a new day. Tap to get today’s ideas."
                     return
@@ -93,16 +106,18 @@ final class FoodIdeasSession {
                 let ranked = profile.rank(ideas, for: .foodIdeas) {
                     .init(surface: .foodIdeas, window: now.dayKey, action: $0.meal, goal: nil)
                 }
-                store(Result(day: now.dayKey, usesLocation: enabled, ideas: ranked, isUnread: true))
+                store(Result(day: now.dayKey, usesLocation: enabled, ideas: ranked, isUnread: true, provider: provider))
                 backgroundTask?.finish(success: true)
                 isGenerating = false
                 await NotificationManager.recordSurroundingsIdeasGenerated()
             } catch is CancellationError {
                 if jobID == id { status = "Food Ideas was interrupted. Tap to try again." }
             } catch {
-                guard jobID == id else { return }
-                AppLogger.report(error, operation: "Generate \(GenerationContract.foodIdeas.label)", logger: AppLogger.food)
-                if let modelError = error as? LocalModelRunError, let detail = modelError.errorDescription {
+                guard jobID == id,
+                      AdvancedPreferences.provider(for: AdvancedPreferences.insightsModel) == provider else { return }
+                AppLogger.report(error, operation: "Generate \(GenerationContract.foodIdeas.label) with \(provider.rawValue)", logger: AppLogger.food)
+                if let detail = (error as? LocalModelRunError)?.errorDescription
+                    ?? (error as? FoodIdea.GenerationError)?.errorDescription {
                     status = detail + " Tap to try again."
                 } else {
                     status = "Couldn’t generate food ideas. Tap to try again."
@@ -133,6 +148,7 @@ final class FoodIdeasSession {
     private func finish(_ id: UUID) {
         guard jobID == id else { return }
         jobID = nil
+        activeProvider = nil
         generation = nil
         isGenerating = false
         backgroundTask?.finish(success: false)
@@ -170,6 +186,7 @@ struct FoodIdea: Codable, Sendable {
     struct Context {
         let prompt: String
         let loggedMeals: Set<String>
+        var retryPrompt: String? = nil
     }
 
     @MainActor
@@ -206,13 +223,16 @@ struct FoodIdea: Codable, Sendable {
         if let learning { sections.append(learning) }
         if !lastMeals.isEmpty { sections.append("Meal examples for context only:\n" + lastMeals.joined(separator: "\n")) }
         let picked = history.first { $0.dayKey == now.dayKey }?.surroundingsFoodIdeas ?? []
-        if !picked.isEmpty { sections.append("Already followed today: \(picked.map { String($0.prefix(75)) }.joined(separator: "; "))") }
+        if !picked.isEmpty { sections.append("Already followed today: \(picked.suffix(4).map { String($0.prefix(75)) }.joined(separator: "; "))") }
         if let weather, let context = SurroundingsSuggestion.make(weather: weather, now: now) {
             let examples = context.foodPointers(in: weather.region, on: now)
             sections.append("Optional local examples:\n" + examples.prefix(2).joined(separator: "\n"))
         }
+        let brief = [sections[0], sections[1], sections[2]]
+            + todayProgress + lastMeals.prefix(2)
         return Context(prompt: sections.joined(separator: "\n\n"),
-                       loggedMeals: Set(meals.map { mealKey($0.text) } + picked.map(mealKey)))
+                       loggedMeals: Set(meals.map { mealKey($0.text) } + picked.map(mealKey)),
+                       retryPrompt: brief.joined(separator: "\n"))
     }
 
     private static func foodSummary(_ label: String, entries: [FoodEntry]) -> String {
@@ -250,13 +270,16 @@ struct FoodIdea: Codable, Sendable {
             // Regenerate once when the model returned an unusable format.
         } catch is DecodingError {
             // A malformed JSON reply can be corrected on the second attempt.
+        } catch LocalModelRunError.emptyResponse {
+            // Try the more compact prompt if the model produced no final text.
         }
         try Task.checkCancellation()
 
         let usable = distinctIdeas(first, excluding: context.loggedMeals)
         if !usable.isEmpty { return usable }
 
-        let retry = context.prompt + "\nUse short meal names and one short reason per idea. Give a different dish from any logged example."
+        let retry = (context.retryPrompt ?? context.prompt)
+            + "\nGive one new meal or snack. Use a short name and one reason. Return JSON only."
         let revised = try await request(retry)
         try Task.checkCancellation()
         let ideas = distinctIdeas(revised, excluding: context.loggedMeals)
@@ -279,15 +302,31 @@ struct FoodIdea: Codable, Sendable {
         } else {
             let output = try await GemmaBrainDumpService.shared.interpretActivityMap(
                 prompt, instructions: contract.textModelInstructions,
-                provider: provider, thinking: false, maxOutputTokens: contract.maximumResponseTokens
+                provider: provider, thinking: false, maxOutputTokens: contract.maximumResponseTokens,
+                recoverPartialOnTimeout: true
             )
             return try decode(output)
         }
     }
 
     static func decode(_ output: String) throws -> [Self] {
-        guard let data = ModelJSON.firstObject(in: output) else { throw GenerationError.incomplete }
-        return try JSONDecoder().decode(Response.self, from: data).ideas
+        for object in ModelJSON.values(in: output, opening: "{", closing: "}") {
+            if let response = try? JSONDecoder().decode(Response.self, from: object), !response.ideas.isEmpty {
+                return response.ideas
+            }
+        }
+
+        // A token limit may cut off the envelope after an entire idea was emitted.
+        if let start = output.firstMatch(of: /"ideas"\s*:\s*\[/) {
+            let tail = String(output[start.range.upperBound...])
+            let array = ModelJSON.firstArray(in: "[" + tail)
+            let entries = array.flatMap { String(data: $0, encoding: .utf8) } ?? tail
+            let recovered = ModelJSON.values(in: entries, opening: "{", closing: "}").compactMap {
+                try? JSONDecoder().decode(Self.self, from: $0)
+            }
+            if !recovered.isEmpty { return recovered }
+        }
+        throw GenerationError.incomplete
     }
 
     static func distinctIdeas(_ ideas: [Self], excluding loggedMeals: Set<String> = []) -> [Self] {
@@ -302,7 +341,11 @@ struct FoodIdea: Codable, Sendable {
         return Array(valid.prefix(SurroundingsSuggestion.foodSlotCount))
     }
 
-    private enum GenerationError: Error { case incomplete }
+    enum GenerationError: LocalizedError {
+        case incomplete
+
+        var errorDescription: String? { "The selected model didn’t return usable food ideas." }
+    }
 
     private struct Response: Decodable {
         let ideas: [FoodIdea]

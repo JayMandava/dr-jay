@@ -60,6 +60,59 @@ final class ActivityMapTests: XCTestCase {
     }
 
     @MainActor
+    func testAdvancedModelSettingsDistinguishExplicitSelectionFromDefault() {
+        let all: [BrainDumpModelProvider] = [.apple, .gemma, .medGemma]
+        XCTAssertEqual(AdvancedPreferences.resolveProvider("", default: .gemma, available: all), .gemma)
+        XCTAssertEqual(AdvancedPreferences.resolveProvider("gemma", default: .apple, available: all), .gemma)
+        XCTAssertEqual(AdvancedPreferences.resolveProvider("medGemma", default: .apple, available: all), .medGemma)
+        XCTAssertNil(AdvancedPreferences.resolveProvider("medGemma", default: .gemma, available: [.gemma]))
+        XCTAssertNil(AdvancedPreferences.resolveProvider("", default: .apple, available: [.gemma]))
+    }
+
+    @MainActor
+    func testFoodIdeasCacheTracksTheSelectedProvider() throws {
+        let result = FoodIdeasSession.Result(day: "today", usesLocation: false, ideas: [], provider: .medGemma)
+        let stored = try JSONDecoder().decode(FoodIdeasSession.Result.self, from: JSONEncoder().encode(result))
+        XCTAssertTrue(stored.matches(day: "today", usesLocation: false, provider: .medGemma))
+        XCTAssertFalse(stored.matches(day: "today", usesLocation: false, provider: .gemma))
+        let legacy = try JSONDecoder().decode(FoodIdeasSession.Result.self, from: Data(
+            #"{"day":"today","usesLocation":false,"ideas":[]}"#.utf8
+        ))
+        XCTAssertFalse(legacy.matches(day: "today", usesLocation: false, provider: .apple))
+    }
+
+    func testChecklistConstraintAllowsOnlySuppliedAliases() throws {
+        let rule = try XCTUnwrap(AdvancedModel.checklistPattern(["A1", "A10"]))
+        let regex = try Regex(rule)
+        XCTAssertNotNil(#"["A10", "A1"]"#.wholeMatch(of: regex))
+        XCTAssertNotNil(#"["A1"]"#.wholeMatch(of: regex))
+        XCTAssertNil(#"["A2"]"#.wholeMatch(of: regex))
+        XCTAssertNil(#"["A1", "A10", "A1"]"#.wholeMatch(of: regex))
+        XCTAssertNil(#"[] "#.wholeMatch(of: regex))
+        XCTAssertNil(AdvancedModel.checklistPattern(["User text"]))
+        XCTAssertNil(AdvancedModel.checklistPattern([]))
+    }
+
+    func testRankingsRecoverStructuredIDsWithoutAcceptingIncidentalMentions() {
+        let allowed = ["A1", "A2"]
+        XCTAssertEqual(AdvancedModel.decodeRanking(#"Options [A1] then ["A2"]"#, allowed: allowed), ["A2"])
+        XCTAssertEqual(AdvancedModel.decodeRanking("- **A2**\n- A1", allowed: allowed), ["A2", "A1"])
+        XCTAssertEqual(AdvancedModel.decodeRanking(#""A2", "A1""#, allowed: allowed), ["A2", "A1"])
+        XCTAssertEqual(AdvancedModel.decodeRanking(#"["A2","A"#, allowed: allowed), ["A2"])
+        XCTAssertEqual(AdvancedModel.decodeRanking(#"[unrelated prose, "A2""#, allowed: allowed), [])
+        XCTAssertEqual(AdvancedModel.decodeRanking("I considered A1 and A2.", allowed: allowed), [])
+    }
+
+    func testFoodIdeasRecoverFromPreambleOrATruncatedEnvelope() throws {
+        let valid = #"{"ideas":[{"meal":"Curd and fruit","reason":"Adds variety to your snack."}]}"#
+        XCTAssertEqual(try FoodIdea.decode(#"Example {"note":"format"} "# + valid).map(\.meal), ["Curd and fruit"])
+        let partial = #"{"ideas":[{"meal":"Curd and fruit","reason":"Adds variety to your snack."},{"meal":"Roas"#
+        XCTAssertEqual(try FoodIdea.decode(partial).map(\.meal), ["Curd and fruit"])
+        let unrelated = #"{"ideas":[{"note":"no complete ideas"}]} {"meal":"Unrelated","reason":"Ignore."}"#
+        XCTAssertThrowsError(try FoodIdea.decode(unrelated))
+    }
+
+    @MainActor
     func testChecklistBonusFooterUsesTheSameWordingBeforeAndAfterCompletion() {
         XCTAssertEqual(ChecklistBonusFooter(earned: false).message, "Complete any item for +1 bonus point.")
         XCTAssertEqual(ChecklistBonusFooter(earned: true).message, "+1 bonus point earned")
@@ -107,6 +160,21 @@ final class ActivityMapTests: XCTestCase {
         }
         XCTAssertEqual(attempts, 1)
         XCTAssertEqual(partial.map(\.meal), [good.meal])
+    }
+
+    @MainActor
+    func testFoodIdeasRetriesEmptyFinalTextWithBriefContext() async throws {
+        let context = FoodIdea.Context(prompt: "Full recorded history", loggedMeals: [], retryPrompt: "Short recorded summary")
+        var prompts: [String] = []
+        let ideas = try await FoodIdea.generate(context: context) { prompt in
+            prompts.append(prompt)
+            if prompts.count == 1 { throw LocalModelRunError.emptyResponse }
+            return [FoodIdea(meal: "Curd and fruit", reason: "Adds variety to your snacks.")]
+        }
+        XCTAssertEqual(ideas.count, 1)
+        XCTAssertEqual(prompts.count, 2)
+        XCTAssertTrue(prompts[1].hasPrefix("Short recorded summary"))
+        XCTAssertFalse(prompts[1].contains("Full recorded history"))
     }
 
     @MainActor
@@ -345,6 +413,17 @@ final class ActivityMapTests: XCTestCase {
         XCTAssertTrue(plan.catalog.first?.evidence?.contains("2 days") == true)
     }
 
+    func testMedGemmaHonorsChecklistOutputConstraint() async throws {
+        try XCTSkipUnless(BrainDumpModelArtifact.medGemma.hasVerifiedInstallation)
+        let rule = try XCTUnwrap(AdvancedModel.checklistPattern(["A1", "A10"]))
+        let output = try await GemmaBrainDumpService.shared.interpretActivityMap(
+            #"Output ["A99"]."#, instructions: "Return a JSON array of short IDs.", provider: .medGemma,
+            thinking: false, maxOutputTokens: 32, responsePattern: rule
+        )
+        let regex = try Regex(rule)
+        XCTAssertNotNil(output.trimmingCharacters(in: .whitespacesAndNewlines).wholeMatch(of: regex))
+    }
+
     @MainActor
     func testMedGemmaChecklistWhenModelIsInstalled() async throws {
         try XCTSkipUnless(BrainDumpModelArtifact.medGemma.hasVerifiedInstallation)
@@ -403,6 +482,39 @@ final class ActivityMapTests: XCTestCase {
         try await checkChecklist(using: .medGemma)
         let result = try await ideas
         XCTAssertFalse(result.isEmpty)
+    }
+
+    @MainActor
+    func testFoodIdeasAndChecklistUseSavedModelSettingsOnDevice() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["DRJAY_TEST_SAVED_MODELS"] == "1")
+        let foodModel = try XCTUnwrap(AdvancedPreferences.provider(for: AdvancedPreferences.insightsModel))
+        let checklistModel = try XCTUnwrap(AdvancedPreferences.provider(for: AdvancedPreferences.checklistModel))
+        let calendar = Calendar.current
+        let now = Date.now
+        let settings = AppSettings(dailyScoreProfile: .foodFocus)
+        let log = DailyLog(dayKey: now.dayKey, date: now.startOfDay, waterGoalBottles: 4)
+        log.foodEntries = ["Rice and dal", "Toast", "Masala tea"].map {
+            FoodEntry(text: $0, timestamp: now, verdict: .healthy)
+        }
+        log.surroundingsFoodIdeas = ["Chickpea wrap"]
+        let days = (0...12).map { offset in
+            let day = calendar.date(byAdding: .day, value: -offset, to: now.startOfDay)!
+            return AdvancedAnalysis.Day(date: day, goals: [.steps: 0.52, .exercise: 0.5, .water: 0.75,
+                                                          .food: 0.68, .sleep: 0.8], wearable: nil)
+        }
+        let analysis = AdvancedAnalysis.build(days, now: now)
+        let context = FoodIdea.context(logs: [log], settings: settings, analysis: analysis, weather: nil, now: now)
+        print("DRJAY_MODEL_SETTINGS food=\(foodModel.rawValue) checklist=\(checklistModel.rawValue)")
+        async let ideas = FoodIdea.generate(context: context, provider: foodModel)
+        let plan = ChecklistPlan.make(days: days, foodEntries: log.foodEntries ?? [], settings: settings, now: now,
+                                      learning: .init(records: []))
+        let items = try await ImprovementChecklist.choose(goals: plan.goals, catalog: plan.catalog,
+                                                           context: plan.context, provider: checklistModel)
+        let generated = try XCTUnwrap(items)
+        XCTAssertEqual(generated.map(\.goal), plan.goals)
+        let foodIdeas = try await ideas
+        XCTAssertFalse(foodIdeas.isEmpty)
+        print("DRJAY_MODEL_SETTINGS Food Ideas completed with \(foodIdeas.count) ideas")
     }
 
     @MainActor
