@@ -9,6 +9,7 @@ struct SettingsView: View {
     @Binding var stepSource: DailyStepSource
     let fit3Monitor: Fit3BluetoothMonitor
     @Environment(\.dismiss) private var dismiss
+    @State private var handoffError = false
     @State private var healthKitError: String?
     @State private var showResetConfirmation = false
     @State private var showClearSuggestionLearning = false
@@ -100,6 +101,22 @@ struct SettingsView: View {
                     } label: {
                         Label("Galaxy Fit3", systemImage: "applewatch")
                     }
+                    Toggle("Handoff", isOn: Binding(
+                        get: { fit3Monitor.handoff.isActive },
+                        set: { active in
+                            do {
+                                try fit3Monitor.setHandoff(active)
+                            } catch {
+                                AppLogger.report(error, operation: "Save wearable handoff", logger: AppLogger.persistence)
+                                handoffError = true
+                            }
+                        }
+                    ))
+                    .accessibilityIdentifier("fit3.handoff.toggle")
+                    .alert("Couldn’t change Handoff", isPresented: $handoffError) {
+                        Button("OK", role: .cancel) {}
+                    }
+                    JustifiedParagraph("Turn this on before lending your band. Dr Jay skips Galaxy Fit3 readings from the time Handoff is on, even after syncing resumes.")
                     Toggle("Read sleep from Health", isOn: Binding(
                         get: { settings.healthKitEnabled },
                         set: { newValue in

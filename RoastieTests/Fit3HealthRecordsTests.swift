@@ -11,10 +11,58 @@ final class Fit3HealthRecordsTests: XCTestCase {
                                             (18, 0), (19, 0), (20, 0), (21, 57), (22, 30_000)]
         let steps = Data([0x82, 2, 0xE0, 1, 0, 7, 0] + stepFields.flatMap { [$0.0] + le($0.1) } + [23, 0])
         let now = date(stamp + 30_000)
-        XCTAssertEqual(Fit3HealthRecords.decode(steps, now: now), [.steps(start: date(stamp), count: 57)])
+        XCTAssertEqual(Fit3HealthRecords.decode(steps, now: now), [.steps(start: date(stamp), count: 57, end: date(stamp + 60))])
         let sleep = packet(16, fields: [1] + le(stamp) + [2] + le(stamp + 28_800))
         XCTAssertEqual(Fit3HealthRecords.decode(sleep, now: now),
                        [.sleep(DateInterval(start: date(stamp), end: date(stamp + 28_800)))])
+    }
+
+    func testHandoffExcludesBackfilledBandReadingsWithEarlierAndLaterReadingsIntact() throws {
+        let start = date(stamp)
+        let end = date(stamp + 600)
+        var handoff = Fit3Handoff()
+        handoff.setActive(true, at: start)
+        XCTAssertTrue(handoff.isActive)
+        XCTAssertFalse(handoff.allows(.heartRate(time: start, bpm: 140)))
+        XCTAssertTrue(handoff.allows(.heartRate(time: date(stamp - 1), bpm: 70)))
+
+        handoff.setActive(false, at: end)
+        let restored = try JSONDecoder().decode(Fit3Handoff.self, from: JSONEncoder().encode(handoff))
+        XCTAssertFalse(restored.isActive)
+        XCTAssertFalse(restored.allows(.heartRate(time: start, bpm: 140)))
+        XCTAssertFalse(restored.allows(.bloodOxygen(time: date(stamp + 60), percent: 97)))
+        XCTAssertFalse(restored.allows(.stress(time: date(stamp + 60), score: 42)))
+        XCTAssertFalse(restored.allows(.water(time: date(stamp + 60), id: Data([1]), servings: 1)))
+        XCTAssertTrue(restored.allows(.heartRate(time: end, bpm: 72)))
+        XCTAssertTrue(restored.hasExcludedReadings(since: start))
+        XCTAssertFalse(restored.hasExcludedReadings(since: end))
+    }
+
+    func testHandoffRejectsIntervalsThatOverlapEitherBoundary() {
+        let start = date(stamp)
+        let end = date(stamp + 600)
+        let before = date(stamp - 60)
+        let after = date(stamp + 660)
+        var handoff = Fit3Handoff()
+        handoff.setActive(true, at: start)
+        handoff.setActive(false, at: end)
+
+        let crossing = DateInterval(start: before, end: after)
+        let workout = Fit3HealthRecords.Workout(id: UUID(), start: before, end: after, type: 1001,
+                                               durationSeconds: crossing.duration, distanceMeters: nil,
+                                               calories: nil, averageHeartRate: nil)
+        XCTAssertFalse(handoff.allows(.workout(workout)))
+        XCTAssertFalse(handoff.allows(.sleep(crossing)))
+        XCTAssertFalse(handoff.allows(.sleepStage(interval: crossing, asleep: true)))
+        XCTAssertFalse(handoff.allows(.steps(start: before, count: 100, end: after)))
+        XCTAssertTrue(handoff.allows(.steps(start: before, count: 20, end: start)))
+        XCTAssertTrue(handoff.allows(.steps(start: end, count: 30, end: after)))
+    }
+
+    func testLegacyCachedStepsWithoutAnEndTimeStillDecode() throws {
+        let saved = Data(#"{"steps":{"start":0,"count":57}}"#.utf8)
+        let step = try JSONDecoder().decode(Fit3HealthRecords.Record.self, from: saved)
+        XCTAssertEqual(step, .steps(start: Date(timeIntervalSinceReferenceDate: 0), count: 57))
     }
 
     func testTimestampedHeartRateAndBloodOxygen() {

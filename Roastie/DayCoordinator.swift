@@ -491,10 +491,11 @@ final class DayCoordinator {
         return entry
     }
 
-    func importWearableWorkouts(_ workouts: [Fit3HealthRecords.Workout]) async {
-        guard !workouts.isEmpty,
-              AppConfig.importsWearableWorkouts,
-              let earliest = workouts.map(\.start).min() else { return }
+    func importWearableWorkouts(_ incoming: [Fit3HealthRecords.Workout]) async {
+        let handoff = Fit3Handoff.saved
+        guard !handoff.isActive, AppConfig.importsWearableWorkouts else { return }
+        let workouts = incoming.filter { handoff.allows(start: $0.start, end: $0.end) }
+        guard let earliest = workouts.map(\.start).min() else { return }
         let settings = SharedStore.loadSettings()
         let calendar = Calendar.current
         let earliestDay = calendar.startOfDay(for: earliest).addingTimeInterval(-172_800)

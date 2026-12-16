@@ -1,5 +1,55 @@
 import Foundation
 
+struct Fit3Handoff: Codable, Equatable {
+    private(set) var startedAt: Date?
+    private(set) var excluded: [DateInterval] = []
+
+    var isActive: Bool { startedAt != nil }
+
+    static var saved: Self {
+        guard let data = AppConfig.sharedDefaults.data(forKey: AppConfig.DefaultsKey.wearableHandoff),
+              let state = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+        return state
+    }
+
+    mutating func setActive(_ active: Bool, at date: Date) {
+        if active {
+            guard startedAt == nil else { return }
+            // The band sends timestamps with one-second precision.
+            startedAt = Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
+        } else if let start = startedAt {
+            excluded.append(DateInterval(start: start, end: max(date, start)))
+            startedAt = nil
+        }
+    }
+
+    func save() throws {
+        let data = try JSONEncoder().encode(self)
+        AppConfig.sharedDefaults.set(data, forKey: AppConfig.DefaultsKey.wearableHandoff)
+    }
+
+    func allows(_ record: Fit3HealthRecords.Record) -> Bool {
+        switch record {
+        case .workout(let workout): return allows(start: workout.start, end: workout.end)
+        case .sleep(let interval), .sleepStage(let interval, _):
+            return allows(start: interval.start, end: interval.end)
+        case .steps(let start, _, let end): return allows(start: start, end: end ?? start)
+        default: return allows(start: record.timestamp, end: record.timestamp)
+        }
+    }
+
+    func allows(start: Date, end: Date) -> Bool {
+        if let startedAt, (start >= startedAt || end > startedAt) { return false }
+        return !excluded.contains { interval in
+            interval.duration > 0 && start < interval.end && (end > interval.start || start == interval.start)
+        }
+    }
+
+    func hasExcludedReadings(since cutoff: Date) -> Bool {
+        isActive || excluded.contains { $0.end > cutoff }
+    }
+}
+
 struct Fit3History: Codable, Equatable {
     typealias Record = Fit3HealthRecords.Record
     private static let retentionInterval: TimeInterval = 7 * 24 * 3600
@@ -28,7 +78,7 @@ struct Fit3History: Codable, Equatable {
 
     func dailySteps(in dates: Range<Date>, calendar: Calendar = .current) -> [Date: Int] {
         records.reduce(into: [:]) { totals, record in
-            if case .steps(let start, let count) = record, dates.contains(start) {
+            if case .steps(let start, let count, _) = record, dates.contains(start) {
                 totals[calendar.startOfDay(for: start), default: 0] += count
             }
         }
@@ -114,7 +164,7 @@ struct Fit3History: Codable, Equatable {
         for record in records where record.timestamp <= now {
             let day = calendar.startOfDay(for: record.timestamp)
             switch record {
-            case .steps(let time, let count):
+            case .steps(let time, let count, _):
                 if days[day]?.stepIntervals == nil { days[day, default: WearableDaySummary()].stepIntervals = [:] }
                 days[day]?.stepIntervals?[String(Int(time.timeIntervalSince1970))] = count
             case .water(_, let id, let servings) where includeWater:
@@ -173,12 +223,14 @@ struct Fit3History: Codable, Equatable {
         let file = Self.directory.appending(path: name)
         guard FileManager.default.fileExists(atPath: file.path) else { return }
         let batches = try JSONDecoder().decode([PendingBatch].self, from: Data(contentsOf: file))
+        let handoff = Fit3Handoff.saved
+        guard !handoff.isActive else { return }
         let cutoff = now.addingTimeInterval(-Self.retentionInterval)
         var remaining: [PendingBatch] = []
         var recovered: [Record] = []
         for batch in batches where batch.receivedAt >= cutoff {
             if let records = Fit3HealthRecords.decode(batch.payload, now: now) {
-                recovered.append(contentsOf: records)
+                recovered.append(contentsOf: records.filter(handoff.allows))
             } else {
                 remaining.append(batch)
             }
@@ -193,13 +245,16 @@ struct Fit3History: Codable, Equatable {
     }
 
     static func retainUndecoded(_ payload: Data, for band: UUID, now: Date = .now) throws {
+        let cutoff = now.addingTimeInterval(-Self.retentionInterval)
+        // Unknown batches have no reliable timestamps. Avoid keeping them if the band
+        // could be returning history from an excluded period.
+        guard !Fit3Handoff.saved.hasExcludedReadings(since: cutoff) else { return }
         let name = band.uuidString + ".pending.json"
         let file = directory.appending(path: name)
         var batches: [PendingBatch] = []
         if FileManager.default.fileExists(atPath: file.path) {
             batches = try JSONDecoder().decode([PendingBatch].self, from: Data(contentsOf: file))
         }
-        let cutoff = now.addingTimeInterval(-Self.retentionInterval)
         batches.removeAll { $0.receivedAt < cutoff || $0.payload == payload }
         batches.append(PendingBatch(receivedAt: now, payload: payload))
         var bytes = batches.reduce(0) { $0 + $1.payload.count }
@@ -238,7 +293,7 @@ private extension Fit3HealthRecords.Record {
 
     var key: Key {
         switch self {
-        case .steps(let start, _): Key(kind: .steps, time: start)
+        case .steps(let start, _, _): Key(kind: .steps, time: start)
         case .sleep(let interval): Key(kind: .sleep, time: interval.start)
         case .sleepStage(let interval, _): Key(kind: .stage, time: interval.start)
         case .heartRate(let time, _): Key(kind: .heartRate, time: time)

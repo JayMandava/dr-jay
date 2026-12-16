@@ -45,7 +45,7 @@ enum Fit3HealthRecords {
     }
 
     enum Record: Codable, Equatable {
-        case steps(start: Date, count: Int)
+        case steps(start: Date, count: Int, end: Date? = nil)
         case sleep(DateInterval)
         case sleepStage(interval: DateInterval, asleep: Bool)
         case heartRate(time: Date, bpm: Int)
@@ -206,7 +206,8 @@ enum Fit3HealthRecords {
         guard let stamp = fields[1], let count = fields[16], count <= 100_000,
               fields[20, default: .max] <= count, fields[21, default: .max] <= count,
               let start = date(stamp, now: now) else { return nil }
-        return .steps(start: start, count: Int(count))
+        let end = fields[2].flatMap { date($0, now: now) }.flatMap { $0 > start ? $0 : nil }
+        return .steps(start: start, count: Int(count), end: end)
     }
 
     private static func readVital(_ type: UInt8, bytes: [UInt8], now: Date) -> Record? {

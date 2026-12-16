@@ -41,6 +41,7 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
     private(set) var reading: Reading?
     private(set) var connectedID: UUID?
     private(set) var history = Fit3History()
+    private(set) var handoff = Fit3Handoff.saved
     private(set) var syncStatus: Fit3AccessorySession.Status = .idle
     private(set) var canSyncHistory = false
 
@@ -59,7 +60,22 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
     static let historyRefreshInterval: TimeInterval = 120
     private(set) var historyBand: UUID?
 
+    func setHandoff(_ active: Bool, now: Date = .now) throws {
+        guard active != handoff.isActive else { return }
+        var updated = handoff
+        updated.setActive(active, at: now)
+        try updated.save()
+        handoff = updated
+        if active {
+            stop()
+        } else if AppConfig.sharedDefaults.bool(forKey: AppConfig.DefaultsKey.wearableEnabled) {
+            let band = AppConfig.sharedDefaults.string(forKey: AppConfig.DefaultsKey.wearableBand).flatMap(UUID.init(uuidString:))
+            scan(preferredID: band)
+        }
+    }
+
     func scan(preferredID: UUID? = nil) {
+        guard !handoff.isActive else { return }
         stop()
         phase = .preparing
         self.preferredID = preferredID
@@ -236,8 +252,11 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
             let bandID = peripheral.identifier
             let session = Fit3AccessorySession(peripheral: peripheral) { [weak self] status in
                 self?.syncStatus = status
-            } store: { [weak self] records in
+            } store: { [weak self] incoming in
                 guard let self else { throw CancellationError() }
+                guard !handoff.isActive else { return false }
+                let records = incoming.filter(handoff.allows)
+                guard !records.isEmpty else { return false }
                 let now = Date.now
                 let previousSteps = history.steps(on: now)
                 var updated = history
@@ -344,7 +363,7 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
     }
 
     private func requestHistory() {
-        guard let accessory, syncStatus != .syncing else { return }
+        guard !handoff.isActive, let accessory, syncStatus != .syncing else { return }
         lastHistoryRequest = .now
         accessory.sync()
     }
@@ -357,6 +376,7 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
     }
 
     private func applyCachedHistory() {
+        guard !handoff.isActive else { return }
         let now = Date.now
         let sleep = AppConfig.importsWearableSleep ? history.sleepHoursByWakeDay(asOf: now) : [:]
         do {
@@ -371,6 +391,8 @@ final class Fit3BluetoothMonitor: NSObject, @preconcurrency CBCentralManagerDele
         stop()
         lastArchivedHeartRateSlot = nil
         try Fit3History.erase()
+        AppConfig.sharedDefaults.removeObject(forKey: AppConfig.DefaultsKey.wearableHandoff)
+        handoff = Fit3Handoff()
         history = Fit3History()
         historyBand = nil
     }

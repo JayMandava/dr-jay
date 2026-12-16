@@ -15,7 +15,16 @@ struct Fit3SettingsView: View {
             Section {
                 Toggle("Connect Galaxy Fit3", isOn: $enabled)
                     .accessibilityIdentifier("fit3.connect.toggle")
-                if enabled { connectionDetails }
+                if enabled {
+                    if monitor.handoff.isActive {
+                        Label("Handoff is on", systemImage: "pause.circle")
+                        Text("Turn off Handoff in Health & Wearables to resume syncing.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        connectionDetails
+                    }
+                }
             } header: {
                 Text("Connection")
             } footer: {
